@@ -221,7 +221,7 @@ describe("the configuration documentation parsers", () => {
       ].join("\n")
     );
 
-    expect(variableCellNamesOf(rows)).not.toContain("MONGODB_MAX_POOL_SIZE");
+    expect(variableCellNamesOf(rows)).toEqual(["MONGODB_URI"]);
   });
 
   it("reads a first-cell name the template does not declare, so the key pin is what rejects it", () => {
@@ -229,6 +229,7 @@ describe("the configuration documentation parsers", () => {
       ["| Variable | Notes |", "| --- | --- |", "| `NOT_IN_TEMPLATE` | unknown |"].join("\n")
     );
 
+    expect(TEMPLATE_KEYS).not.toContain("NOT_IN_TEMPLATE");
     expect(variableCellNamesOf(rows)).toEqual(["NOT_IN_TEMPLATE"]);
   });
 
