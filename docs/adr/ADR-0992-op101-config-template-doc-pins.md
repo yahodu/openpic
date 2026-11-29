@@ -159,3 +159,100 @@ identity lane`, `OP-136 jobs lane`, `unallocated (future lanes)`) read `0992`;
 the higher of `0992` and `0992 + 1` is `0993`, so each advances to `0993` and
 none is lowered. Hotspot: `docs/adr/README.md` (this record's ledger row) — merge
 as a union keeping the highest value in every cell.
+
+## Round-1 review sign-off (reviewer)
+
+- **Verdict: APPROVED WITH FINDINGS** — card `t_3371e295`
+  (`openpic-webapp-reviewer`, round 1), reviewed at the merged squash `49c4e3c8`
+  against the head `227e1d5e`. The lens is a land proof plus counts and probes
+  measured by the reviewer, not a re-reading of §Evidence's own table.
+
+**Land proof.**
+
+- PR [#987](https://github.com/yahodu/openpic-webapp/pull/987) answers
+  `state: MERGED`, head `227e1d5e703360bd34acd4cb6be2228231bfa149`, squash
+  `49c4e3c880c7423fdfe8a044ede1db2a2feb4b93`; the whole tree is identical —
+  `git diff --stat 227e1d5e 49c4e3c8` prints nothing — so the bytes this review
+  read are the bytes that landed and the green checks on the head apply to the
+  trunk verbatim.
+- Every check-run on the head answers `completed/success`: **15** when re-read
+  for this append, where the round-1 note counted **14** — the run the note did
+  not name is `Assert CI evidence for the pushed head`. No check was failing,
+  skipped or pending in either reading.
+- The head tip is archived at `refs/prhead/987` = `227e1d5e`; the head branch
+  `OP-101-task-config-doc-pins` is released (absent locally and on `origin`, the
+  local refs holding `main` only); `git worktree prune --dry-run` prints nothing;
+  and `gh pr list --state open` was empty, so no other head held `0992` at the
+  review instant — G7 holding at the moment that matters.
+- This record is untouched by every commit since: it answers blob `a814a3f3…`
+  and `sha256 098917d9…d743c051` at the squash and again at the base this
+  section lands on, so the append below is its only change.
+
+**Counts re-measured by the reviewer** at the reviewed trunk `49c4e3c8`:
+
+```text
+focused  apps/web/src/server/config/env-example.test.ts  ->  30 passed (30)
+full     vitest run --project unit                       ->  3543 passed | 3 skipped (3546) / 202 files
+full     same tree, the spec set aside                   ->  3534 passed | 3 skipped (3537) / 202 files
+prettier --check on the three changed files              ->  clean
+```
+
+- An **independent census**, written as the reviewer's own script rather than
+  driven through the spec's helpers, re-derives the three sets: `rawSchema`
+  (`env.ts:208`–`:235`) **26** keys, all unique; `.env.example` **48** keys;
+  `docs/Configuration.md` **52** documented names. `schema − template = []`,
+  `template − documented = []`, and `documented − template` is exactly
+  `E2E_PORT`, `HOSTNAME`, `MONGO_TEST_URI`, `PRODUCTION_PORT` — the four
+  process-managed names, with no fifth behind them.
+- Every one of the 52 documented names sits in a markdown table row; none is
+  prose-only, so the mention-scoped pin of §D3 has no live defect behind it (its
+  scope is F2-a below).
+- ADR ledger at that trunk: **497** records, an empty duplicate sweep, exactly
+  one `ADR-0992` row, and the four pool-mirror cells reading `0993`.
+
+**The reviewer's six mutation probes**, each run against a tracked file that was
+restored and re-hashed before the next arm (`sha256` of `.env.example`
+`d64e221d…4d390cf` and of `docs/Configuration.md` `47e1b082…37837ebd` equal
+before and after every arm, `git status --short` naming the spec only, and no
+mutation committed):
+
+| #   | mutation                                                        | measured                                                            |
+| --- | --------------------------------------------------------------- | ------------------------------------------------------------------- |
+| A   | `BETTERSTACK_SOURCE_TOKEN=` commented out of `.env.example`     | `2 failed / 28 passed` — the per-key P1 case and direction 2        |
+| B   | the `MONGODB_MAX_POOL_SIZE` row deleted from `Configuration.md` | `1 failed / 29 passed` — direction 1, naming the key                |
+| C   | a `BOGUS_CONFIG_NAME` row appended                              | `1 failed / 29 passed` — direction 2, an arm §Evidence never probed |
+| E   | `PROBE_ONLY_KEY` added to `rawSchema`                           | `1 failed / 30 passed (31)` — the derived case appears by itself    |
+| D   | a two-character documented name appended                        | `30 passed` — the 1–2 character blind spot §D3 records, measured    |
+| F   | a template key's row replaced by a prose sentence               | `30 passed` — direction 1 is mention-scoped, not row-scoped (F2-a)  |
+
+**Findings and routing.**
+
+- **F2-a (Low) — direction 1 is mention-scoped where the card asked for rows**
+  (probe F). Routed to the TEST card `t_b49dc690`, which landed as
+  PR [#989](https://github.com/yahodu/openpic-webapp/pull/989): direction 1 now
+  reads table rows, and a row rewritten as prose reds one case that names the
+  key.
+- **F2-b (Info) — a documented name of one or two characters is invisible to
+  direction 2** (probe D; §D3 already states the consequence). Folded into the
+  same card `t_b49dc690`, which landed with the token pattern widened, so a
+  two-character name now reds direction 2 instead of passing.
+- **Info, no card — the non-vacuity anchor of §D2 covers 4 of the 26 keys**, so
+  a partial extraction that keeps `APP_ENV`, `APP_BASE_URL`, `ALLOWED_ORIGINS`
+  and `MONGODB_URI` would stay green. The independent census proves 26 of 26
+  today; an exact-count anchor would couple the spec to the fixture count, which
+  is why this one is recorded rather than pinned.
+- **Residual beyond F2-a and F2-b, owned by card `t_325f02d0`** —
+  `t_b49dc690`'s row scope accepts _any_ row, so deleting `R2_ENDPOINT`'s or
+  `LOG_TRANSPORTS`' own row leaves the spec green while the name survives in a
+  neighbour's cell. Card `t_325f02d0` owns that gap and landed as
+  PR [#992](https://github.com/yahodu/openpic-webapp/pull/992), pinning each key
+  to its own first cell. **The row scope is therefore not claimed to be closed
+  by `t_b49dc690` alone.**
+
+**Nothing in this record is retracted.** §Context's measured table, §D1's
+derived key list, §D2's per-key cases and anchor, §D3's two directions and the
+short-name consequence it records, §D4's characterization framing and §D5's
+rejected alternatives all stand as merged. The probe table above **extends**
+§Evidence with two arms it did not run (C and E) and two blind spots it did not
+measure (D and F); it replaces nothing. Each follow-up card's own record
+documents what came after this sign-off.
