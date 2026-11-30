@@ -115,7 +115,7 @@ integration webhook-novu-port-verification.test.ts          3 failed (3)
 
 The unit failures name the missing contract rather than a bare `TypeError`
 (`the MessageTransport port must declare verifyWebhook(rawBody, headers): boolean
-(ADR-1001)`); the integration failures are assertion-level and bidirectional
+(ADR-1000)`); the integration failures are assertion-level and bidirectional
 (`expected 200 to be 401` for a valid signature the port refutes, `expected 401
 to be 200` for an invalid one the port accepts, `expected "vi.fn()" to be called
 1 times, but got 0 times` for the arguments arm); the four source cases fail on
