@@ -101,6 +101,7 @@ function scriptedTransport(failures: number, retryable: boolean): ScriptedTransp
   let calls = 0;
 
   return {
+    verifyWebhook: () => false,
     get outbox(): readonly OutboundMessage[] {
       return outbox;
     },

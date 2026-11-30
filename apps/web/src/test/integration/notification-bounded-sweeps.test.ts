@@ -102,6 +102,7 @@ function at(base: string, ms: number): string {
 function alwaysFailingTransport(): AlwaysFailingTransport {
   let calls = 0;
   return {
+    verifyWebhook: () => false,
     get calls(): number {
       return calls;
     },

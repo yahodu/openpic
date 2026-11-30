@@ -35,12 +35,14 @@ import type { MessageTransport } from "@/server/notifications/message-transport"
  */
 export function getMessageTransport(): MessageTransport {
   const config = getConfig();
+  // The single vendor-config read (ADR-1000 D5): whichever adapter is built gets
+  // the configured signing secret, so the webhook route never reads it.
+  const novu = getNovuRuntimeConfig();
 
   if (config.transport.provider === "memory") {
-    return memoryMessageTransport();
+    return memoryMessageTransport({ webhookSecret: novu.webhookSecret });
   }
 
-  const novu = getNovuRuntimeConfig();
   // `getNovuRuntimeConfig()` types `apiKey` as a string, defaulting an unset
   // `NOVU_API_KEY` to `""`, so "missing" and "blank" collapse to the blank
   // check here (a `=== undefined` arm would be dead code the linter rejects).
@@ -50,6 +52,7 @@ export function getMessageTransport(): MessageTransport {
   return novuTransport({
     baseUrl: novu.baseUrl,
     apiKey: novu.apiKey,
+    webhookSecret: novu.webhookSecret,
     logger: getLogger(),
   });
 }

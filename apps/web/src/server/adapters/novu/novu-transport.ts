@@ -15,12 +15,14 @@ import type {
   OutboundMessage,
   OutboundRecipient,
   TransportReceipt,
+  WebhookHeaders,
 } from "../../notifications/message-transport";
 import {
   TransportError,
   UpstreamContractError,
   classifyTransportFailure,
 } from "../transport-error";
+import { verifySvixDelivery } from "../svix-signature";
 import { novuTriggerRequestSchema, novuTriggerResponseSchema } from "./schemas";
 import { novuAuthHeaders } from "./novu-http";
 import { workflowIdForChannel } from "./workflow-map";
@@ -35,6 +37,8 @@ export const UPSTREAM_CONTRACT_VIOLATION_EVENT = "transport.upstream_contract_vi
 export interface NovuTransportOptions {
   readonly baseUrl: string;
   readonly apiKey: string;
+  /** The Svix signing secret the composition root hands in, for `verifyWebhook`. */
+  readonly webhookSecret?: string;
   readonly logger?: Logger;
   /** Per-request timeout in ms; defaults to `getConfig().transport.timeoutMs`. */
   readonly timeoutMs?: number;
@@ -106,6 +110,9 @@ export function novuTransport(options: NovuTransportOptions): MessageTransport {
   const triggerUrl = `${options.baseUrl}/v1/events/trigger`;
 
   return {
+    verifyWebhook(rawBody: string, headers: WebhookHeaders): boolean {
+      return verifySvixDelivery({ secret: options.webhookSecret ?? "", rawBody, headers });
+    },
     async send(message: OutboundMessage): Promise<TransportReceipt> {
       const request = {
         name: workflowIdForChannel(message.channel),
