@@ -3,10 +3,12 @@
  *
  * Everything the billing lane needs from a payment vendor is expressed here in
  * our own vocabulary: subscription statuses, mandate statuses, failure
- * categories, transaction kinds and the normalized provider event. No vendor
- * status string, wire field name or event type appears in this module, so
- * swapping Cashfree for another PSP is an adapter change and nothing else
- * (`docs/API Contract.md` §10.1.1, §14.3, §14.4).
+ * categories, transaction kinds and the normalized provider event. Vendor status
+ * strings, wire field names and event types stay inside an adapter, so swapping
+ * the PSP behind the port is an adapter change and nothing else
+ * (`docs/API Contract.md` §10.1.1, §14.3, §14.4). The one vendor value the port
+ * carries is the adapter key of {@link PAYMENT_ADAPTER_KEYS}: it names the
+ * registered adapter, not a domain concept (ADR-0999 K2/K3).
  *
  * The port takes an explicit {@link PaymentProviderConfig} rather than reading
  * the environment, so an adapter is constructible in a test (or a script)
@@ -14,19 +16,25 @@
  */
 import type { Logger } from "@/server/logging";
 
-/** Which Cashfree environment a call and a reference belong to (§11.1). */
+/** Which environment of the registered adapter a call and a reference belong to (§11.1). */
 export type PaymentEnvironment = "sandbox" | "production";
 
 /**
- * The provider key stored on every `externalRefs` entry and normalized event
- * (§11.1). Extend the union when a second PSP is wired.
+ * The adapter keys a stored `externalRefs` entry and a normalized event may
+ * carry (§11.1). `"cashfree"` is an adapter key, not domain vocabulary: it names
+ * the registered adapter (ADR-0998 D2), and this tuple is the one place it is
+ * declared — the zod enums derive from it instead of restating the literals
+ * (ADR-0999 K2/K3). Extend the tuple when a second PSP is wired.
  *
  * `memory` is the in-process adapter selected for `APP_ENV=e2e` (OP-105
  * follow-up, ADR-0383 §4): the key names the *registered adapter*, so an e2e
  * ref must say `memory` — tagging it `cashfree` would attribute a simulated
  * event to a vendor that was never called.
  */
-export type PaymentProviderKey = "cashfree" | "memory";
+export const PAYMENT_ADAPTER_KEYS = ["cashfree", "memory"] as const;
+
+/** The key of the registered adapter that owns a ref or a normalized event (§11.1). */
+export type PaymentAdapterKey = (typeof PAYMENT_ADAPTER_KEYS)[number];
 
 /** How the customer is billed (§14.3) — generic, never a vendor term. */
 export type PaymentMethodKind =
@@ -72,7 +80,7 @@ export type NormalizedEventKind =
 
 /** An opaque, vendor-neutral pointer to something the provider owns (§11.1). */
 export interface ProviderRef {
-  readonly provider: PaymentProviderKey;
+  readonly provider: PaymentAdapterKey;
   readonly env: PaymentEnvironment;
   readonly kind: ProviderRefKind;
   readonly id: string;
@@ -113,7 +121,7 @@ export interface NormalizedTransaction {
  * §10.1.2.
  */
 export interface NormalizedProviderEvent {
-  readonly provider: PaymentProviderKey;
+  readonly provider: PaymentAdapterKey;
   readonly kind: NormalizedEventKind;
   /** ISO 8601, taken from the vendor `event_time`. */
   readonly occurredAt: string;

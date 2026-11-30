@@ -2,10 +2,11 @@ import { ObjectId, type Db, type Document } from "mongodb";
 import { z } from "zod";
 
 import { COLLECTIONS } from "@/server/db/collections";
-import type {
-  FailureCategory,
-  ProviderRef,
-  ProviderRefKind,
+import {
+  PAYMENT_ADAPTER_KEYS,
+  type FailureCategory,
+  type ProviderRef,
+  type ProviderRefKind,
 } from "@/server/payments/payment-provider";
 import { platformRepo } from "@/server/repos";
 
@@ -27,7 +28,7 @@ import { platformRepo } from "@/server/repos";
 
 /** A provider reference as stored on a document (§11.1). */
 export const providerRefSchema = z.object({
-  provider: z.enum(["cashfree", "memory"]),
+  provider: z.enum(PAYMENT_ADAPTER_KEYS),
   env: z.enum(["sandbox", "production"]),
   kind: z.enum(["subscription", "payment", "refund"]),
   id: z.string().min(1),

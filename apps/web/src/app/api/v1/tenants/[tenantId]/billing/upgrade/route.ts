@@ -12,7 +12,11 @@ import { parseJsonBody } from "@/server/http/respond";
 import { idempotencyStage, mongoIdempotencyStore } from "@/server/idempotency";
 import { getLogger } from "@/server/logging";
 import { getPaymentProvider } from "@/server/payments/get-payment-provider";
-import type { CreateMandateResult, ProviderRef } from "@/server/payments/payment-provider";
+import {
+  PAYMENT_ADAPTER_KEYS,
+  type CreateMandateResult,
+  type ProviderRef,
+} from "@/server/payments/payment-provider";
 import { planSchema, type Plan } from "@/server/plans/plans";
 import { platformRepo, tenantRepo } from "@/server/repos";
 import { systemClock } from "@/server/runtime/clock";
@@ -102,7 +106,7 @@ const UPGRADE_NOTICE =
 
 /** A provider reference as stored on a subscription row (§11.1). */
 const providerRefSchema = z.object({
-  provider: z.enum(["cashfree", "memory"]),
+  provider: z.enum(PAYMENT_ADAPTER_KEYS),
   env: z.enum(["sandbox", "production"]),
   kind: z.enum(["subscription", "payment", "refund"]),
   id: z.string().min(1),
