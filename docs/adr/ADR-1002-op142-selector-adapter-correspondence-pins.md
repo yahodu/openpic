@@ -1,8 +1,8 @@
-# ADR-1000 — OP-142: a selector value builds the adapter it names, pinned
+# ADR-1002 — OP-142: a selector value builds the adapter it names, pinned
 
 - **Status:** Accepted · **Date:** 2026-11-30
 - **Card:** TEST `t_4bd8b1cc` (openpic-webapp-testcase-writer), the RED sibling of the GREEN card `t_b224bbb3` · **Branch:** `OP-142-task-selector-adapter-correspondence-pins` · **Worktree:** `/root/openpic/openpic-webapp/.worktrees/t_4bd8b1cc`
-- **Lane:** board-wide / process (environment and provider decoupling) · **Consumes:** `1000` — a **pool draw**, because the `0300`–`0319` block is exhausted ([ADR-0300](ADR-0300-adr-number-range-allocation-policy.md) §11 item 18). The four pool-mirror cells that read `1000` advance to `1001`; no cell is lowered and no range is re-cut
+- **Lane:** board-wide / process (environment and provider decoupling) · **Consumes:** `1002` — a **pool draw**, because the `0300`–`0319` block is exhausted ([ADR-0300](ADR-0300-adr-number-range-allocation-policy.md) §11 item 18). The four `Next free` cells that read `1001` advance to `1003`; no cell is lowered and no range is re-cut
 - **Spec sources:** `apps/web/src/server/config/env.ts` (`PROVIDER_SPECS`: five selectors, eleven admitted values), the five composition roots (`server/rate-limit/factory.ts`, `server/storage/get-object-storage.ts`, `server/queue/get-work-queue.ts`, `server/payments/get-payment-provider.ts`, `server/adapters/message-transport-provider.ts`), `src/instrumentation.ts`, `docs/Configuration.md` ("Provider selection")
 - **Consumers:** `apps/web/src/server/config/provider-selector-correspondence.test.ts` (new), `apps/web/src/test/helpers/provider-specs.ts` (new), `apps/web/src/instrumentation.test.ts`, `apps/web/src/test/factories/env.ts`
 - **Relates to:** [ADR-0998](ADR-0998-provider-naming-and-selector-vocabulary.md) (D2, the rule this record pins, and D7, the measured behaviour it records), [ADR-0001](ADR-0001-ports-and-adapters.md) (the port/adapter rule), [ADR-0383](ADR-0383-op105-memory-payment-provider-red.md)/[ADR-0384](ADR-0384-op105-memory-payment-provider-green.md) and [ADR-0421](ADR-0421-op107-checkout-green.md) (the payment port and its runtime wiring), [ADR-0540](ADR-0540-op114-branding-upload-red.md) (the object-storage port), [ADR-0721](ADR-0721-op124-single-put-complete-link-only-green.md) (the queue runtime wiring), [ADR-0319](ADR-0319-every-adr-record-carries-a-ledger-row.md) (this record's own ledger row), [ADR-0300](ADR-0300-adr-number-range-allocation-policy.md) (the pool draw)
@@ -210,25 +210,41 @@ selectors` before any case runs.
 
 ## Numbering
 
-The four-surface sweep at this cut:
+The four-surface sweep that drew `1000`:
 
-1. the trunk (`origin/main` `5924da3a`) carries `docs/adr` up to `ADR-0998` (the
-   OP-142 landing), and `ADR-0999` is reserved by the running `LAND+RECORD` card
-   `t_cad43d84`, whose `Consumes:` field names it before its record exists;
-2. `git rev-list --objects --all -- docs/adr` ends at `ADR-0998`, so no ref holds
-   `0999` or `1000`;
-3. the `docs/adr` trees under `.worktrees/*` are this card's (this record is the
-   only `10xx`) and `env-provider-decoupling` (which holds `ADR-0998`);
-4. the only open PR head other than this card's is `t_cad43d84`'s, which holds no
-   `10xx`.
+1. the trunk (`origin/main` `5924da3a` at the draw) carried this directory up to
+   `ADR-0998`, and `ADR-0999` was reserved by the then-running LAND+RECORD card
+   `t_cad43d84`, whose reservation field names it before its record exists;
+2. the all-ref object listing over this directory ended at `ADR-0998`, so no ref
+   held `0999` or `1000`;
+3. the lane worktree trees were this card's (this record was the only `10xx`) and
+   the env-provider-decoupling tree (which holds `ADR-0998`);
+4. the only open PR head other than this card's held no `10xx`.
 
-So the highest in-flight reservation is `0999` and this record draws **`1000`**,
+So the highest in-flight reservation was `0999` and this record drew **`1000`**,
 the next free number above it under
-[ADR-0300](ADR-0300-adr-number-range-allocation-policy.md) §3, and no number is
-reissued. The four pool-mirror cells (`board-wide / process`, `OP-129 attendee
-identity lane`, `OP-136 jobs lane`, `unallocated (future lanes)`) read `0999` at
-this cut; the higher of `0999` and `1000 + 1` is `1001`, so each advances to
-`1001` and none is lowered. Hotspot: `docs/adr/README.md` (this record's ledger
-row and the four cells) — merge as a union keeping the highest value in every
-cell. The number is re-swept against every open PR head immediately before the
-merge (§9.1 G7).
+[ADR-0300](ADR-0300-adr-number-range-allocation-policy.md) §3, and no number was
+reissued. The four `Next free` cells read `0999` at that cut and advanced to
+`1001`.
+
+**The re-check (card `t_afba4138`, 2026-11-30).** The review of `t_4bd8b1cc`
+measured that PR #998 drew `1000` independently at `06:21:29Z`, after this
+branch's head already held it: a pool draw is not a lock
+([ADR-0300](ADR-0300-adr-number-range-allocation-policy.md) §11 item 28, the
+`0968` condition). At `origin/main` `fb8351cb` the four surfaces read:
+
+1. the trunk ends at `ADR-0999`;
+2. the all-ref object listing holds `ADR-1000` and `ADR-1001`;
+3. the open PR heads hold `ADR-1001` (PR #1000, `95d10db5`) and `ADR-1000`
+   (PR #998, `51a36e72`), and the lane worktree trees hold `ADR-1000` and
+   `ADR-1001`;
+4. `ADR-1002` is held by no head, no worktree tree and no ref.
+
+`1001` is therefore held by a live head that is not this one, so this record
+moves to **`1002`** — the next free number above the highest live head, never a
+number another live head holds. The four `Next free` cells read `1001` at this
+cut; the higher of `1001` and `1002 + 1` is `1003`, so each advances to `1003`
+and none is lowered. Hot spot: the ledger in this directory (this record's row
+and the four cells) — merge as a union keeping the highest value in every cell.
+The number is re-checked against every open PR head immediately before the merge
+(§9.1 G7).
