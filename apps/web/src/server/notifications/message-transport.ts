@@ -45,8 +45,25 @@ export interface TransportReceipt {
   readonly providerMessageId: string;
 }
 
-/** The one-method port every outbound provider adapter implements. */
+/**
+ * The headers of an inbound webhook request.
+ *
+ * Values stay `string | undefined` because a request may carry no signature or
+ * no timestamp at all, and the adapter must answer `false` rather than throw.
+ */
+export type WebhookHeaders = Readonly<Record<string, string | undefined>>;
+
+/** The port every outbound provider adapter implements. */
 export interface MessageTransport {
+  /**
+   * Verify an inbound delivery's signature over the raw body.
+   *
+   * @param rawBody - The request body, byte for byte.
+   * @param headers - The request headers; a missing header is `undefined`.
+   * @returns `true` when the delivery verifies inside the replay window.
+   */
+  verifyWebhook(rawBody: string, headers: WebhookHeaders): boolean;
+
   /**
    * Hand a rendered message to the provider.
    *
