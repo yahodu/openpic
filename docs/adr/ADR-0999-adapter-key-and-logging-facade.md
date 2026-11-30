@@ -111,3 +111,101 @@ service, a repository or a route handler.
   name to keep in sync.
 - **A mapping table in the adapter** (neutral key → vendor key). Rejected: it is a second source of
   truth for a value that never changes, so it adds a failure mode without removing one.
+
+## Review — round 1 of the four K1–K4 cards
+
+This section records the round-1 review of the two pin cards and the two GREEN cards that carried
+K1–K4. It appends to the decision and retracts nothing. Every figure below is measured by the
+reviewer on `origin/main` `9eaede0f` (PR #1008), the trunk this append was cut from.
+
+### The review rounds
+
+- **The K1 pair — pin `t_bb6b230a`, GREEN `t_02947910`, PR [#999](https://github.com/yahodu/openpic-webapp/pull/999),
+  squash `31cff1a2`.** Round-1 artifact review of the pin at head `bb08ced4` and of the GREEN at
+  head `0c3d9474`: verdict **approved with findings** on both, and no `changes_requested` on either
+  card. The reviewed head and the squash carry the same bytes on all five of the PR's paths.
+- **The K2–K4 pair — pin `t_0735bb68`, GREEN `t_d00d7931`, PR [#1003](https://github.com/yahodu/openpic-webapp/pull/1003),
+  squash `b8038387`.** Round-1 artifact review of the pin at head `83a94dc9` and of the GREEN at
+  head `530a179a`: verdict **approved with findings** on both, and no `changes_requested` on either
+  card. The reviewed head and the squash carry the same bytes on all eight of the PR's paths.
+
+All four cards moved `review_requested` → `completed` on the board; none carries a
+`changes_requested` event.
+
+### What §Decision looks like on the trunk
+
+- **K3, one declaration.** `PAYMENT_ADAPTER_KEYS` is declared once, in the port:
+  `apps/web/src/server/payments/payment-provider.ts:34` is
+  `export const PAYMENT_ADAPTER_KEYS = ["cashfree", "memory"] as const;`, and the type derives from
+  it at `:37` as `export type PaymentAdapterKey = (typeof PAYMENT_ADAPTER_KEYS)[number];`. The two
+  zod enums consume the constant instead of restating the vendor literals:
+  `apps/web/src/server/billing/one-time-charge.ts:31` and
+  `apps/web/src/app/api/v1/tenants/[tenantId]/billing/upgrade/route.ts:109`, both
+  `provider: z.enum(PAYMENT_ADAPTER_KEYS),`. The same grep also prints the two import statements
+  (`one-time-charge.ts:6`, `upgrade/route.ts:16`), one docblock mention
+  (`payment-provider.ts:10`) and four lines of the colocated catalogue pin
+  `apps/web/src/server/plans/plans-catalogue-adapter-key.test.ts`. That pin sits outside `src/test/`
+  and is a spec, not a production site. Three production files carry the symbol.
+- **K3, the legacy name is gone from production.** `PaymentProviderKey` has seven matching lines at
+  `9eaede0f`, all under `apps/web/src/test/**` and none in `packages`:
+  `test/helpers/payment-adapter-vocabulary.ts:33`, `:111`
+  (`export const LEGACY_ADAPTER_KEY_TYPE_PATTERN = /\bPaymentProviderKey\b/;`) and `:302`;
+  `test/unit/payment-adapter-key-declaration.test.ts:26`, `:69` and `:77` (the last writes a
+  synthetic source file whose text restates the old type); and
+  `test/unit/payment-adapter-key-type.test.ts:8`. The seven hits are docblocks, one scanner pattern
+  and one synthetic source string, so a reader who greps sees the test tree only.
+- **K1, the façade exports no vendor transport.** In `apps/web/src/server/logging/index.ts`,
+  `betterStackTransport` appears exactly twice: the module-internal import at `:5`
+  (`import { betterStackTransport } from "./transports/better-stack";`) and the `resolveTransport`
+  arm at `:148` (`return betterStackTransport({`). No `export` statement names the factory or its
+  options type.
+- **K1, the boundary now covers every non-logging source.** `eslint.config.mjs:104`–`:145` is a new
+  directory-independent `no-restricted-imports` object (`files: ["apps/web/src/**", "scripts/**"]`
+  at `:113`) that denies the logging internals by module; PR #1008 landed it. The two broad
+  patterns that the ledger row cites as `eslint.config.mjs:119` and `:141` now read `:161` and
+  `:183`. Before that landing, `middleware.ts`, `instrumentation.ts` and `scripts/**` sat outside
+  the boundary. This section does not edit the row: `docs/adr/README.md` stays as merged and the
+  current lines are recorded here.
+
+### §Context is a pre-change snapshot
+
+`## Context` above describes the tree as it stood when the decision was taken, not the landed tree:
+the three `payment-provider.ts` references at lines 29, 75 and 116, and the restated
+`z.enum(["cashfree", "memory"])` sites at `one-time-charge.ts:30` and `upgrade/route.ts:105`. K3
+removed all five. The record's own numbers are the historical evidence for the decision, not a live
+inventory. **Nothing in `## Context` or `## Decision` is retracted.**
+
+### Follow-ups routed by the reviews
+
+Each card closes a measured residual of a landing above, and none reopens K1–K4. They are cited by
+card id and PR only, because none of them mints an ADR number.
+
+- `t_9197547f` — PR #1007: the vendor-literal scan's backtick gap and its comment false positive.
+- `t_f8b59ea0` — PR #1005: the façade pin's star-export and aliased-type gap.
+- `t_9cac6fad` — PR #1006: characterizes the plan catalogue's stamped `provider` as a declared
+  adapter key.
+- `t_ee23c794` — PR #1008: the logging import boundary now covers every non-logging source.
+- `t_7283b22d` — no PR yet: pins the façade's one-hop re-export path and names the classifier's
+  fail-closed arm.
+- `t_a577de8e` and `t_6de6839d` — PR #1009 was open when this section was written: the scan's
+  comment stripper is literal-blind, so a `/*` inside a string literal or a regex character class
+  can hide a restated adapter key; `t_6de6839d` is its GREEN.
+
+One recorded non-defect, so a future reader does not "fix" it: the scan's documented
+`//`-immediately-after-`:` heuristic still treats a real comment written as `provider:// text` as
+code, while removing the heuristic would reintroduce the `https://` false positive. Prettier makes
+the shape unreachable in this repository. It is recorded and not routed.
+
+### Status at the time of writing
+
+At `9eaede0f`, four of the routed follow-ups have landed: `t_9cac6fad` (PR #1006, `641d8fd2`),
+`t_f8b59ea0` (PR #1005, `f403779f`), `t_9197547f` (PR #1007, `43e4dba1`) and `t_ee23c794`
+(PR #1008, `9eaede0f`). `t_7283b22d` is queued with no PR, and the scan-hardening pair
+(`t_a577de8e`, `t_6de6839d`) had not landed: PR #1009 was open and its GREEN was queued.
+
+PR #1003 was squash-merged with two accepted deviations from its card: the `PaymentProviderKey`
+grep cannot print nothing, because the legacy name survives as test-tree prose and a scanner
+pattern, and the vendor-literal grep is wider than the card's file list because it also covers the
+colocated specs and the port docblock that the card itself asked for.
+
+The five specs that pin K1–K4 read `5 passed (5)` files and `32 passed (32)` tests at `9eaede0f`.
