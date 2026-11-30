@@ -38,9 +38,9 @@ process.env.RATE_LIMIT_PROVIDER = "redis";
 process.env.UPSTASH_REDIS_REST_URL = "https://dummy.upstash.io";
 process.env.UPSTASH_REDIS_REST_TOKEN = "dummy-token";
 process.env.STORAGE_PROVIDER = "s3";
-process.env.QUEUE_PROVIDER = "mongo";
-process.env.PAYMENT_PROVIDER = "stripe";
-process.env.MESSAGE_TRANSPORT = "ses";
+process.env.QUEUE_PROVIDER = "upstash";
+process.env.PAYMENT_PROVIDER = "cashfree";
+process.env.MESSAGE_TRANSPORT = "novu";
 process.env.LOG_TRANSPORTS = "stdout";
 
 // Production now requires the trusted client-IP header to be named

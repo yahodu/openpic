@@ -84,27 +84,29 @@ and every route works with no vendor account. Select a real backend with the
 variable below; the deployment then **fails closed** if that backend's
 credentials are missing or blank.
 
-| Variable              | Local value | Allowed values                   | Credentials required with a non-memory value                                                                                                                     |
-| --------------------- | ----------- | -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RATE_LIMIT_PROVIDER` | `memory`    | `memory` / `redis`               | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`                                                                                                             |
-| `STORAGE_PROVIDER`    | `memory`    | `memory` / `s3`                  | `R2_ENDPOINT`, `R2_REGION`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_ORIGINALS`, `R2_BUCKET_THUMBNAILS`, `R2_BUCKET_EXPORTS`, `R2_BUCKET_BRANDING` |
-| `QUEUE_PROVIDER`      | `memory`    | `memory` / `mongo`               | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`                                                                                                             |
-| `PAYMENT_PROVIDER`    | `memory`    | `memory` / `stripe` / `cashfree` | Cashfree: the four `CASHFREE_*` values below. `stripe` has **no adapter**: the validator accepts it, so the process boots and the first payment call refuses.    |
-| `MESSAGE_TRANSPORT`   | `memory`    | `memory` / `ses`                 | `NOVU_API_KEY`                                                                                                                                                   |
+| Variable              | Local value | Allowed values        | Credentials required with a non-memory value                                                                                                                     |
+| --------------------- | ----------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RATE_LIMIT_PROVIDER` | `memory`    | `memory` / `redis`    | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`                                                                                                             |
+| `STORAGE_PROVIDER`    | `memory`    | `memory` / `s3`       | `R2_ENDPOINT`, `R2_REGION`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_ORIGINALS`, `R2_BUCKET_THUMBNAILS`, `R2_BUCKET_EXPORTS`, `R2_BUCKET_BRANDING` |
+| `QUEUE_PROVIDER`      | `memory`    | `memory` / `upstash`  | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`                                                                                                             |
+| `PAYMENT_PROVIDER`    | `memory`    | `memory` / `cashfree` | `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_API_VERSION`, `CASHFREE_WEBHOOK_SECRET` (the four `CASHFREE_*` values below).                          |
+| `MESSAGE_TRANSPORT`   | `memory`    | `memory` / `novu`     | `NOVU_API_KEY`                                                                                                                                                   |
 
 In `production` a `memory` selection is refused for all five: a production
 deployment must name a real backend.
 
 Each selector is read by exactly one composition root, which builds one concrete
 adapter; `docs/adr/ADR-0998-provider-naming-and-selector-vocabulary.md` records
-the rule that a selector **value** names the adapter it actually builds, and the
-four values that do not yet: `ses` builds the Novu adapter (not an SES client),
-`mongo` builds the Upstash REST queue (not a Mongo-backed one), `stripe` builds
-nothing, and `redis` builds the Upstash REST limiter. `STORAGE_PROVIDER=s3`
-builds an S3-protocol client, so the `R2_*` names below carry that store's
-endpoint, region and access-key pair — they are the S3 properties under a
-provider's name, and moving to another S3-compatible store is a config change
-(any provider's values) rather than a code change.
+the rule that a selector **value** names the adapter it actually builds. Every
+value obeys it: `upstash` builds the Upstash REST queue, `novu` builds the Novu
+transport and `cashfree` builds the Cashfree adapter, while a value that named no
+adapter (`stripe`) is not an admitted value at all — `getConfig()` refuses it at
+boot. `redis` builds the Upstash REST limiter and `s3` an S3-protocol client, each
+naming the protocol its adapter speaks. `STORAGE_PROVIDER=s3` therefore takes
+that store's endpoint, region and access-key pair under the `R2_*` names below:
+they are the S3 properties under a provider's name, and moving to another
+S3-compatible store is a config change (any provider's values) rather than a code
+change.
 
 ### Provider credentials
 

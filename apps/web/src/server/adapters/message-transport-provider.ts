@@ -10,7 +10,7 @@
  *
  *   - `memory` — the in-memory outbox (`memoryMessageTransport`), the documented
  *     default and the only provider legal in `test`/`e2e`/`development`;
- *   - any other provider — the Novu adapter, built from `getNovuRuntimeConfig()`.
+ *   - `novu` — the Novu adapter, built from `getNovuRuntimeConfig()`.
  *     `MESSAGE_TRANSPORT=memory` is refused by `getConfig()` in production, so a
  *     deployed app can never silently drop messages into a process-local outbox.
  *
