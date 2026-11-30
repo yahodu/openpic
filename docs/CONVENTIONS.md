@@ -126,6 +126,9 @@ Where correlation is needed, log a stable hash or the last four digits only.
 - Verb–noun function names (`projectInvoice`, not `invoiceProjection`).
 - Use `Promise.all` for independent I/O.
 - No vendor names in domain fields or domain vocabulary.
+- An adapter key is a provider identifier by definition, like a currency code: it
+  may appear in the port that defines it, in the adapters and in catalogue data,
+  and never as a branch condition in a service, a repository or a route handler.
 
 ## 8. Security
 
