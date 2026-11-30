@@ -579,3 +579,105 @@ than a value are the cell's monotonicity (§7 gives it a meaning, nothing gave i
 a direction) and its merge resolution (§8 item 10 gave the _rows_ a union and
 left the cell to "max(consumed)+1", which computes from the squashed branch's own
 view). The choice is recorded on card `t_b3edd8a0`.
+
+## §13 — A pool draw is a reservation on the card, re-swept at the merge instant, and its four mirror cells have one owner (2026-11-30, card `t_06358ca0`)
+
+**The trigger.** Two lanes drew `1000` six minutes apart, and each branch was green
+on its own tree — each tree held one copy, so nothing reddened until the two merges
+were composed:
+
+| measured (`origin/main` `fb8351cb`)                                                           | value                                                                                                                                                                                                                                          |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| PR [#997](https://github.com/yahodu/openpic-webapp/pull/997) (card `t_4bd8b1cc`) first commit | `2026-11-30T06:15:00Z`, `docs/adr/ADR-1000-op142-selector-adapter-correspondence-pins.md`                                                                                                                                                      |
+| PR [#998](https://github.com/yahodu/openpic-webapp/pull/998) (card `t_038a90fd`) first commit | `2026-11-30T06:21:29Z`, `docs/adr/ADR-1000-novu-webhook-verification-port-seam.md`                                                                                                                                                             |
+| the tree the two merges create                                                                | #997's record copied into a worktree at #998's head `2fda61dc`: `checkAdrDirectory` answers `{"code":"duplicate","number":"1000","files":[<both records>]}`, `apps/web/src/test/unit/adr-numbering.test.ts` reads `1 failed \| 28 passed (29)` |
+| reproduced for this section                                                                   | `2026-11-30T09:52Z`, probe worktree detached at `2fda61dc` + #997's record from `79e34925`: same `1 failed \| 28 passed (29)`, same `code: "duplicate"`                                                                                        |
+| the four pool-mirror cells on the trunk                                                       | `1000` in all four rows — `board-wide / process`, `OP-129`, `OP-136`, `unallocated (future lanes)` — while three pool draws were in flight: `1000` (#998), `1001` (#1000), `1002` (#997)                                                       |
+| what the three in-flight branches wrote to those same four cells                              | #998 → `1003`, #1000 → `1002`, #997 → `1003`; #1000 wrote `1002`, a number the sibling lane's record already holds                                                                                                                             |
+
+The allocator's allocation comment on `t_038a90fd` said "take the next number above
+the highest in-flight one". The instruction was correct; the sweep behind it missed
+#997's already-pushed record. The record-side failure is that neither the cells nor
+the sweep left evidence a second allocator could audit: the cells lagged the
+in-flight set, and a sweep that prints nothing reads the same whether it ran or not.
+Items 29–31 close that: a reservation on the card, a printed sweep that is re-run at
+the merge instant, and one owner for the four cells.
+
+29. **A pool draw is a reservation written on the card, and its sweep is printed.**
+    A number taken from the `unallocated (future lanes)` cursor — by an exhausted
+    block (item 18) or by a lane with no block — is allocated **before** the
+    minting card starts, exactly like a lane draw: the body carries
+    `**Consumes: NNNN**`, the allocator's allocation comment names the number, and
+    the worker echoes it and never derives a number from any cell (§12 item 22).
+    The allocation comment also prints the **four-source sweep it ran**, one line
+    per source with the instant — the live worktrees' `docs/adr/` listing,
+    `git rev-list --objects --all -- docs/adr`, the non-`done` cards' `Consumes`
+    values, and every open PR head with its number and head SHA (item 23, sources
+    (a)–(d)) — plus the number it chose, `max(every number seen) + 1`. A pool draw
+    whose comment carries no sweep printout is an allocation defect: the reviewer
+    returns the card rather than working around it, and the lane may not start.
+    A pool reservation is therefore enumerable by the **next** allocator through a
+    card (source (c)), which is the one place a second allocator in the same
+    dispatcher tick can see it.
+30. **A pool-drawn record is re-swept on all four sources at the merge instant.**
+    Item 28 and `docs/CONVENTIONS.md` §9.1 G7 make the lander re-check every open
+    PR head for the number its PR **adds**. For a record drawn from the pool the
+    sweep is widened to the whole of item 23 — every open PR head **and** every
+    live worktree's `docs/adr/` **and** `git rev-list --objects --all --
+docs/adr` **and** the non-`done` cards' `Consumes` values — because a pool
+    number has no owning range: nothing about the reservation keeps a sibling lane
+    out, so every source that can hold it must be read at the only instant that
+    decides. A hit refuses the merge (ADR-0318 G6); the lander renumbers **its own
+    unmerged** record to `max(all four sources) + 1`, re-runs item 12's merged-tree
+    check on the new head, then G1–G7 again. The PR-head-only sweep is retained for
+    every record; it is not sufficient for a pool draw, because an unpushed
+    worktree reservation and a pushed-but-not-yet-opened head are each invisible to
+    it.
+31. **The four pool-mirror cells have one owner — the allocator — and they only
+    move up.** The four rows that mirror the pool cursor (`board-wide / process`,
+    and the exhausted `OP-129` and `OP-136` cells that follow the cursor under item 27) are written **only by the allocator** (`openpic-orchestrator`). A borrowing
+    lane's PR adds its record and its ledger **row** and leaves all four cells
+    untouched: the cell is not where its reservation lives (item 29 puts it on the
+    card), so a borrower has nothing to compute and no line to race. The owner
+    advances the four cells in one edit, in the same PR as its next pool landing,
+    to `max(highest number consumed by any landed or in-flight pool draw, the
+trunk's value) + 1` — a forward advance under items 20 and 24, never a lowering
+    and never a computed count. When two lanes have both minted in flight, the
+    owner advances **once**, after the higher record lands; §8 item 10's union and
+    item 25's higher-of-two-sides rule remain the mechanical backstop for a
+    borrower that did write a cell, and they keep the higher value without
+    renumbering anything. Measured on the three in-flight branches above, the
+    borrowers wrote `1002`, `1003` and `1003` into the same four lines: two of them
+    agreed only by coincidence, and the `1002` write names a number already held.
+    A lagging cell is **not** an allocation (item 19): no consumer mints from it,
+    and the next pool draw is computed from the four sources (item 23), never from
+    the cell.
+
+**Rejected alternatives for §13.**
+
+- **Reserve the pool draw by rewriting the four cells at allocation.** The four
+  cells are the most contended lines in a file that is already the union-conflict
+  hotspot: the measurement above has three in-flight branches writing them, two of
+  them to the same value. Writing a reservation into them makes every pool draw
+  conflict with every sibling draw, and a file is not a compare-and-swap — two
+  branches can write the same reservation and the merge still needs this check.
+  The card body already carries the reservation, and it is the artifact the next
+  allocator enumerates.
+- **A CI guard on the pool draw.** Rejected for item 28's reasons: evidence is
+  pinned to a head, so a sibling that opens after the run leaves our green stale; a
+  guard that reads other heads makes a green depend on another lane's act, which is
+  the same race with more moving parts; and it cannot be right at the merge
+  instant, because it does not run at the merge instant.
+- **Do nothing, and rely on the reserved ranges.** The ranges keep two **lane**
+  draws apart because they are disjoint by construction (§10). The pool has no
+  owning range — every exhausted block and every block-less lane draws from the
+  same cursor — so there is no disjointness to rely on. Measured here: six minutes
+  apart, both draws "correct" against the snapshot each allocator read.
+
+**What this section does not do.** It consumes no number, appends no index row,
+renumbers no record, and leaves `docs/adr/README.md` byte-identical (item 26): the
+four cells stay at `1000` until the allocator's next pool landing, which writes them
+to `max(highest consumed) + 1` — `1003` once the three in-flight draws above have
+landed. Recording the rule here rather than the `Next free` cell is the point: the
+cell is a value a borrower could only read, and the reservation is an instruction the
+allocator owns.
