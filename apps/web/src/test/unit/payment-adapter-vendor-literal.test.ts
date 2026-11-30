@@ -263,6 +263,46 @@ describe("a mention of the key in a comment is not a branch condition", () => {
   });
 });
 
+/**
+ * A literal whose own text contains a comment opener is still code: `"/*"` in a
+ * string, `/[/*]/` in a regex character class. A stripper that reads that `/` as
+ * a block-comment opener blanks the rest of the file, so a restatement below it
+ * goes unreported — and K3 ("the key set is declared exactly once") becomes
+ * satisfiable again by an unrelated line elsewhere in the same file.
+ */
+describe("a comment opener inside a literal hides nothing below it", () => {
+  it("reports a later restatement when a string literal contains a block-comment opener", () => {
+    // Arrange — line 1 is a string whose text is a block-comment opener; the
+    // restated key set is on line 3.
+    const root = makeScanTree({
+      "server/billing/probe-adapter-shapes.ts":
+        'const PROBE_GLOB = "/*";\nexport const probeRefsSchema = z.object({\n  provider: z.enum([`cashfree`, "memory"]),\n});\n',
+    });
+
+    // Act
+    const result = scanVendorLiterals(root);
+
+    // Assert — the literal must not open a phantom comment, so line 3 is still
+    // read and reported with the file's own line number.
+    expect(reportedLines(result)).toEqual(["server/billing/probe-adapter-shapes.ts:3"]);
+  });
+
+  it("reports a later restatement when a regex character class contains a block-comment opener", () => {
+    // Arrange — `/[/` immediately followed by `*` is the same character pair
+    // inside a regex character class, which is a literal too.
+    const root = makeScanTree({
+      "server/billing/probe-adapter-shapes.ts":
+        'const PROBE_RE = /[/*]/;\nexport const probeRefsSchema = z.object({\n  provider: z.enum([`cashfree`, "memory"]),\n});\n',
+    });
+
+    // Act
+    const result = scanVendorLiterals(root);
+
+    // Assert — a regex literal must not open a phantom comment either.
+    expect(reportedLines(result)).toEqual(["server/billing/probe-adapter-shapes.ts:3"]);
+  });
+});
+
 describe("VENDOR_LITERAL_EXCLUSIONS — only paths the scan really walks", () => {
   it("excludes the port that declares the key set", () => {
     // Arrange — without the exclusion this file is scanned and reported, so the
