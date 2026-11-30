@@ -277,7 +277,7 @@ describe("getConfig — provider selectors", () => {
     const { getConfig } = await loadEnvConfig(makeProductionEnv());
 
     expect(getConfig().app.env).toBe("production");
-    expect(getConfig().queue.provider).toBe("mongo");
+    expect(getConfig().queue.provider).toBe("upstash");
   });
 
   it.each(["development", "test", "e2e", "staging"] as const)(
