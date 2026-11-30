@@ -208,7 +208,12 @@ and paste the output into the PR:
   because §12 item 23's allocation sweep is a snapshot. Command in the block
   below. A hit is a **failure** under G6: do not merge; the lander renumbers its
   own unmerged record, re-runs item 12's merged-tree check on the new head, then
-  G1–G7 again on the fresh head.
+  G1–G7 again on the fresh head. For a record **drawn from the pool** (ADR-0300
+  §13 item 30) the sweep is the whole of §11's four sources — every live
+  worktree's `docs/adr/`, `git rev-list --objects --all -- docs/adr`, the
+  non-`done` cards' `Consumes` values, and every open PR head — because a pool
+  number has no owning range that could keep a sibling out. The two extra local
+  sources are the block's second half.
 
 ```
 N=<pr>; SHA=$(gh pr view "$N" --json headRefOid -q .headRefOid)
@@ -228,6 +233,14 @@ for p in $(gh pr list --state open --json number -q '.[].number'); do
   gh api "repos/yahodu/openpic-webapp/contents/docs/adr?ref=$sha" --jq '.[].name' |
     grep -E "^ADR-${NUM}-" && echo "COLLISION: PR #$p holds ADR-${NUM}"
 done
+# pool draw only (ADR-0300 §13 item 30): the sources G7's PR-head loop does not read
+git rev-list --objects --all -- docs/adr | grep -E "/ADR-${NUM}-" &&
+  echo "COLLISION: reachable object holds ADR-${NUM}"
+for wt in $(git worktree list --porcelain | awk '/^worktree /{print $2}'); do
+  ls "$wt/docs/adr" 2>/dev/null | grep -E "^ADR-${NUM}-" &&
+    echo "COLLISION: worktree $wt holds ADR-${NUM}"
+done
+# …and no non-done board card's `Consumes` may name $NUM
 ```
 
 The decision, its measured context and the rejected alternatives are recorded in
@@ -426,6 +439,21 @@ allocated before the policy (`≤ 0145`) are frozen history and are never moved.
   allocation sweep is a snapshot, so the lander re-sweeps at the merge instant
   (§9.1 G7); a hit refuses the merge and the lander renumbers its own unmerged
   record.
+- **Pool draws (ADR-0300 §13, items 29–31).** A number drawn from the
+  `unallocated (future lanes)` cursor is a reservation like any other:
+  `**Consumes: NNNN**` on the card, the number named in the allocator's allocation
+  comment, and that comment prints the §9-rule-B sweep it ran — all four sources,
+  one line each with the instant: the live worktrees' `docs/adr/`, `git rev-list
+--objects --all -- docs/adr`, the non-`done` cards' `Consumes` values, and every
+  open PR head with its head SHA. A pool draw whose comment carries no sweep
+  printout is an allocation defect the reviewer returns, not one the lane works
+  around. The lander re-sweeps all four sources at the merge instant (§9.1 G7,
+  item 30), and **only the allocator** writes the four pool-mirror cells — the
+  `board-wide / process` cell, the exhausted `OP-129` and `OP-136` cells, and the
+  `unallocated (future lanes)` cursor — in one edit, forward only, to
+  `max(highest consumed by a landed or in-flight pool draw, trunk) + 1`, in the
+  same PR as its next pool landing. A borrowing lane's PR never edits those four
+  cells, and a lagging cell is not an allocation (item 19).
 - **Same-lane serialization by the task graph (ADR-0300 §9, rule C;
   `docs/adr/ADR-0312-same-lane-adr-card-serialization.md`).** Two ADR-minting cards of
   one lane's range are **never siblings**: the allocator chains them
