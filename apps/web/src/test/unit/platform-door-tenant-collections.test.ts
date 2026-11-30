@@ -65,10 +65,10 @@ import { describe, expect, it } from "vitest";
  * intentional — the door is meant to be named, not written.
  *
  * **Scope.** The scan walks the tracked tree,
- * `git ls-tree -r --name-only HEAD -- apps/web/src/server`, and reads each listed
- * `.ts`/`.tsx` blob **from `HEAD`** (`git show HEAD:<path>`), so the listing and
- * the text come from the same commit: an uncommitted edit can neither hide a
- * reach nor invent one. Every file **outside** `apps/web/src/server/repos/**` is
+ * `git ls-tree -r --name-only HEAD -- apps/web/src/server`, and reads the listed
+ * `.ts`/`.tsx` blobs **from `HEAD`** in one `git cat-file --batch` pass, so the
+ * listing and the text come from the same commit: an uncommitted edit can neither
+ * hide a reach nor invent one. Every file **outside** `apps/web/src/server/repos/**` is
  * scanned; that directory is excluded because it *is* the reviewed collection
  * boundary — the raw `db.collection(...)` calls in `repos/cross-tenant.ts` are the
  * sanctioned ones, and `no-direct-collection-access` already forbids them
@@ -467,13 +467,36 @@ function findPlatformDoorViolations(file: string, source: string): DoorViolation
 }
 
 /**
- * Enumerate the tracked files the pin is responsible for: everything under
- * `apps/web/src/server` at `HEAD`, minus the repository layer.
- *
- * @returns Repo-relative paths, sorted, so a report is deterministic.
- * @throws If git cannot list the tree (a wrong root must never pass vacuously).
+ * The tracked tree, read at most once per run: the `git ls-tree` listing and the
+ * blob text behind it are the same for every case in the tree suite.
  */
-function trackedServerFiles(): string[] {
+let treeCache: ReadonlyMap<string, string> | null = null;
+
+/**
+ * Read every tracked file the pin is responsible for **from `HEAD`**, in two
+ * subprocesses: one `git ls-tree` for the listing and one `git cat-file --batch`
+ * pass for all of the blob text.
+ *
+ * **Why batched.** A `git show HEAD:<path>` per file measured 2.47 s for the 367
+ * files this pin scans on an idle host (2026-11-30, `origin/main` `04b3ea48`),
+ * against the unit project's 5 000 ms case budget. Under the load a full `unit`
+ * run creates the same scan measured 7.1–9.8 s and reddened the run with
+ * `Test timed out in 5000ms` on a tree that passes in isolation — a timeout
+ * flake, not a stronger pin. One `cat-file --batch` pass over the same 367 blobs
+ * measures 58 ms, so the scan keeps the default budget instead of borrowing a
+ * larger one.
+ *
+ * Fed as `HEAD:<path>` arguments, the batch stream answers each one with
+ * `<oid> blob <size>`, a newline, exactly `<size>` bytes of blob text and a
+ * newline — or `<path> missing` when `HEAD` does not hold it, which throws here.
+ *
+ * @returns `path -> blob text` for every `.ts`/`.tsx` file under
+ *   `apps/web/src/server` outside `repos/**`, in sorted path order.
+ * @throws If git cannot list the tree, if the listing names no file, or if the
+ *   batch stream is truncated or unparseable — a wrong root must never pass
+ *   vacuously.
+ */
+function readTrackedServerTree(): ReadonlyMap<string, string> {
   const listing = execFileSync(
     "git",
     ["ls-tree", "-r", "--name-only", "HEAD", "--", SCANNED_ROOT],
@@ -483,31 +506,84 @@ function trackedServerFiles(): string[] {
     }
   );
 
-  return listing
+  const paths = listing
     .split("\n")
     .map((line) => line.trim())
     .filter((path) => /\.tsx?$/.test(path))
     .filter((path) => !path.startsWith(REPOSITORY_ROOT))
     .sort();
+
+  if (paths.length === 0) {
+    throw new Error(
+      `git ls-tree listed no tracked .ts/.tsx file under ${SCANNED_ROOT} at HEAD in ` +
+        `${repoRoot}, so the scan would pass vacuously`
+    );
+  }
+
+  const batch = execFileSync("git", ["cat-file", "--batch", "--buffer"], {
+    cwd: repoRoot,
+    input: `${paths.map((path) => `HEAD:${path}`).join("\n")}\n`,
+    // The 367 scanned blobs measure 2.3 MB; the ceiling leaves room for tree growth.
+    maxBuffer: 64 * 1024 * 1024,
+  });
+
+  const contents = new Map<string, string>();
+  let offset = 0;
+  for (const path of paths) {
+    const headerEnd = batch.indexOf(0x0a, offset);
+    if (headerEnd === -1) {
+      throw new Error(`git cat-file --batch truncated its stream before ${path}`);
+    }
+
+    const [, type, size] = batch.toString("utf8", offset, headerEnd).split(" ");
+    if (type !== "blob" || size === undefined) {
+      throw new Error(
+        `git cat-file --batch did not answer with a blob for ${path}, so HEAD and the ` +
+          `listing disagree`
+      );
+    }
+
+    const start = headerEnd + 1;
+    const end = start + Number(size);
+    if (end > batch.length) {
+      throw new Error(`git cat-file --batch ended inside the blob it announced for ${path}`);
+    }
+
+    contents.set(path, batch.toString("utf8", start, end));
+    offset = end + 1; // the newline git writes after each blob
+  }
+
+  if (offset !== batch.length) {
+    throw new Error(
+      `git cat-file --batch left ${String(batch.length - offset)} unparsed bytes, so the ` +
+        `listing and the stream disagree`
+    );
+  }
+
+  return contents;
+}
+
+/** The tracked server tree, read at most once per run. */
+function trackedServerTree(): ReadonlyMap<string, string> {
+  treeCache ??= readTrackedServerTree();
+  return treeCache;
 }
 
 /**
- * Read one tracked file's text **from `HEAD`**, not from the working copy, so the
- * listing (`git ls-tree`) and the content come from the same commit: an
- * uncommitted edit can neither hide a reach nor invent one.
+ * Enumerate the tracked files the pin is responsible for: everything under
+ * `apps/web/src/server` at `HEAD`, minus the repository layer.
  *
- * @param path - Repo-relative path as `git ls-tree` printed it.
- * @returns The blob's text.
- * @throws If the blob does not exist at `HEAD`.
+ * @returns Repo-relative paths, sorted, so a report is deterministic.
+ * @throws If git cannot read the tree (a wrong root must never pass vacuously).
  */
-function readTrackedFile(path: string): string {
-  return execFileSync("git", ["show", `HEAD:${path}`], { cwd: repoRoot, encoding: "utf8" });
+function trackedServerFiles(): string[] {
+  return [...trackedServerTree().keys()];
 }
 
 /** Scan every tracked file the pin is responsible for, sorted by path then line. */
 function scanServerTree(): DoorViolation[] {
-  return trackedServerFiles()
-    .flatMap((file) => findPlatformDoorViolations(file, readTrackedFile(file)))
+  return [...trackedServerTree()]
+    .flatMap(([file, source]) => findPlatformDoorViolations(file, source))
     .sort((left, right) => left.file.localeCompare(right.file) || left.line - right.line);
 }
 
