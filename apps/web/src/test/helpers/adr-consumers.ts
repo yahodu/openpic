@@ -39,6 +39,8 @@ import {
   isSourceAdrFixturePath,
   readDirectoryEntries,
   readTextFile,
+  readTrackedAdrRecords,
+  readTrackedSourceTree,
   SOURCE_ADR_REFERENCE_FIXTURE_MARKER,
   SOURCE_ADR_REFERENCE_PATTERN,
   SOURCE_SWEEP_ROOTS,
@@ -414,11 +416,22 @@ export function checkSourceAdrConsumers(
   // trailing `:<suffix>` stripped. The order is load-bearing — `…/uploads:link`
   // is a real directory, so stripping first would collapse it onto the
   // colon-free sibling's directory and verify both files.
+  //
+  // The swept tree is indexed by path **and every ancestor directory** once,
+  // instead of scanning 900-odd paths for every token a record carries: the
+  // predicate is "the token names a swept file, or a directory holding one", and
+  // that is set membership. Measured at 506 records × 910 sources, the scan cost
+  // ~390 ms of a case that must stay inside the 5 000 ms budget under load.
   const normalizedSources = sources.map((source) => posix.normalize(source.path));
-  const namesAFile = (token: string): boolean =>
-    normalizedSources.some(
-      (path) => path === token || path.startsWith(`${token.replace(/\/+$/, "")}/`)
-    );
+  const sweptPaths = new Set<string>();
+  for (const path of normalizedSources) {
+    sweptPaths.add(path);
+    const segments = path.split("/");
+    for (let index = 1; index < segments.length; index += 1) {
+      sweptPaths.add(segments.slice(0, index).join("/"));
+    }
+  }
+  const namesAFile = (token: string): boolean => sweptPaths.has(token.replace(/\/+$/, ""));
   for (const entries of factsByNumber.values()) {
     for (const entry of entries) {
       entry.paths = entry.paths.map((token) =>
@@ -521,14 +534,37 @@ export function checkSourceAdrConsumers(
  * `<root>/packages/` — the same roots, extensions and skipped directories as
  * {@link checkRepositoryAdrReferences}, so the two sweeps see one population.
  *
+ * **On a git root the population is the committed tree (`HEAD`)**, read through
+ * the batched reader ({@link readTrackedSourceTree} for the sources,
+ * {@link readTrackedAdrRecords} for the records) and memoised per root, so this
+ * case and the existence guard's case pay for one read between them. The guard
+ * therefore answers for what the repository ships: a citation committed at `HEAD`
+ * is checked, and an uncommitted one is deliberately out of scope. A root that
+ * is not a work tree — the `makeTempRepoRoot` fixtures, whose content is never
+ * committed — keeps the per-file directory walk below unchanged.
+ *
  * @param root - Absolute path to the repository root.
  * @returns The same report shape as {@link checkSourceAdrConsumers}.
  * @throws If `docs/adr`, `apps` or `packages` cannot be read, so a wrong root
  * fails loudly instead of reporting a vacuous pass.
  */
 export function checkRepositoryAdrConsumers(root: string): SourceAdrConsumerResult {
-  // Read the ADR directory first: a bad root throws here, before any source is
-  // collected, so "nothing to check" can never be a false pass.
+  const trackedSources = readTrackedSourceTree(root);
+  if (trackedSources !== null) {
+    const trackedRecords = readTrackedAdrRecords(root);
+    if (trackedRecords === null) {
+      throw new Error(`${root} answered as a work tree for its sources but not for docs/adr`);
+    }
+
+    return checkSourceAdrConsumers(
+      [...trackedSources].map(([path, text]) => ({ path, text })),
+      [...trackedRecords].map(([path, text]) => ({ fileName: posix.basename(path), text }))
+    );
+  }
+
+  // The directory walk — a root that is not a git work tree. Read the ADR
+  // directory first: a bad root throws here, before any source is collected, so
+  // "nothing to check" can never be a false pass.
   const records: AdrRecordText[] = readDirectoryEntries(join(root, "docs/adr"))
     .filter((entry) => entry.isFile() && IN_SCOPE_ADR_NAME_PATTERN.test(entry.name))
     .map((entry) => ({
