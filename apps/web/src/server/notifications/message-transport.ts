@@ -61,8 +61,12 @@ export interface MessageTransport {
    * @param rawBody - The request body, byte for byte.
    * @param headers - The request headers; a missing header is `undefined`.
    * @returns `true` when the delivery verifies inside the replay window.
+   *
+   * Declared as a function-typed property, not a method signature: the member
+   * reads no `this`, and the shipped `@typescript-eslint/unbound-method` guard
+   * reds any spec that takes a *method* reference (`transport.verifyWebhook`).
    */
-  verifyWebhook(rawBody: string, headers: WebhookHeaders): boolean;
+  verifyWebhook: (rawBody: string, headers: WebhookHeaders) => boolean;
 
   /**
    * Hand a rendered message to the provider.
