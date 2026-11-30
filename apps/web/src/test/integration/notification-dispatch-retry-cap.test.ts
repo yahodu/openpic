@@ -102,6 +102,7 @@ afterEach(() => {
 function alwaysFailingTransport(): AlwaysFailingTransport {
   let calls = 0;
   return {
+    verifyWebhook: () => false,
     get calls(): number {
       return calls;
     },

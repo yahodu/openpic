@@ -272,6 +272,7 @@ describe("OTP delivery through the NotificationService (OP-95)", () => {
 
   it("I3: a transport failure surfaces an error and logs no code", async () => {
     const failing: MessageTransport = {
+      verifyWebhook: () => false,
       send: () =>
         Promise.reject(
           new TransportError("provider unavailable", { retryable: true, code: "http", status: 503 })
@@ -403,6 +404,7 @@ describe("OTP delivery through the NotificationService (OP-95)", () => {
    */
   it("I4: a transport failure on the phone OTP path surfaces a retryable 503 and logs no code", async () => {
     const failing: MessageTransport = {
+      verifyWebhook: () => false,
       send: () =>
         Promise.reject(
           new TransportError("provider unavailable", { retryable: true, code: "http", status: 503 })
