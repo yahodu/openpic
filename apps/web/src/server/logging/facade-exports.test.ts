@@ -73,18 +73,20 @@ import * as logging from "@/server/logging";
  *      `vendor.betterStackTransport` while 1–8 stay green. The rule is the same
  *      resolved path, read from the expression's own argument, so the
  *      relative, alias and extensioned arms are shared with direction 8, and a
- *      nested specifier resolves against the module's own directory. Exactly
- *      three argument spellings are read, because all three name the file
- *      statically: a plain string literal as the only argument
- *      (`import("./x")`); a no-substitution template literal
- *      (`import(`./x`)`); and a plain string literal first argument followed by
- *      a second one (`import("./x", { with: { type: "json" } })`, the
- *      import-attributes form). Every other argument stays unread on purpose: a
- *      template literal with a substitution is computed at run time, so the
- *      specifier it names is not a literal this text scan can resolve
- *      (`import(`./${name}`)` is silent), and a template literal carrying an
- *      escape sequence is silent too, its text being a source spelling rather
- *      than a path;
+ *      nested specifier resolves against the module's own directory. The rule
+ *      is the first argument: a literal path — a plain string literal or a
+ *      no-substitution template literal — followed by the `,` or `)` that ends
+ *      the argument, so every such spelling is read, with or without a second
+ *      (import-attributes) argument: `import("./x")`, `import(`./x`)` and
+ *      `import(`./x`, { with: { type: "json" } })` all name the file
+ *      statically. Every first argument that is not a literal path like that
+ *      stays unread: a template literal with a substitution is computed at run
+ *      time, so the specifier it names is not a literal this text scan can
+ *      resolve (`import(`./${name}`)` is silent); a template literal carrying
+ *      an escape sequence is silent too, its text being a source spelling
+ *      rather than a path; and a computed concatenation
+ *      (`import("./x" + suffix)`) is silent because the closing quote is not
+ *      followed by the `,` or `)` that ends the first argument;
  *
  * Directions 6, 7, 8 and 9 stop at one hop and at the factory name / module path.
  * They stay blind to the type-only *name* bridge at the barrel (`export type {
@@ -501,14 +503,16 @@ function vendorModuleImportBridgesOf(modules: OneHopModuleSource[]): string[] {
  * module it sits: `await import("./x")`, `import("./x").then(…)` and a call
  * inside a function body all read the same way.
  *
- * Three argument spellings are read — the ones whose first argument is a
- * literal path: a plain string literal as the only argument, a no-substitution
- * template literal, and a plain string literal followed by a second argument
- * (import attributes). Each alternative stops at its closing quote or backtick
- * and is followed by the `,` or `)` that ends the first argument, so a template
- * literal with a substitution (`import(`./${name}`)`) or an escape sequence
- * has no alternative to match and stays silent: its specifier is computed at run
- * time, or is a source spelling rather than a path.
+ * The rule is a first argument that is a literal path — a plain string literal
+ * or a no-substitution template literal — followed by the `,` or `)` that ends
+ * it, so the spelling is read with or without a second (import-attributes)
+ * argument. Each alternative stops at its closing quote or backtick and that
+ * lookahead must match, which is what keeps every non-literal spelling silent:
+ * a template literal with a substitution (`import(`./${name}`)`) or an escape
+ * sequence has no alternative to match, its specifier being computed at run
+ * time or a source spelling rather than a path, and a computed concatenation
+ * (`import("./x" + suffix)`) has a literal head but no `,` or `)` right after
+ * it.
  *
  * `importSpecifiersOf` reads top-level *static* `import` statements only, so
  * the expression form — the one piece of syntax that loads a module without a
@@ -998,6 +1002,54 @@ describe("logging façade — no vendor transport (ADR-0999 K1)", () => {
         { specifier: "./probe-bridge", dir: FACADE_DIR, text: bridge },
       ])
     ).toEqual(["./probe-bridge"]);
+  });
+
+  it("reports a dynamic-import bridge whose template specifier carries import attributes", () => {
+    // The fourth read spelling: a no-substitution template literal followed by
+    // the `,` of an import-attributes second argument. The first argument is
+    // still a literal path, so the file it names is known before run time and
+    // the bridge is as real as the string spelling beside it.
+    const bridge =
+      "export const vendor = await import(`./transports/better-stack`, { with: {} });\n";
+
+    expect(dynamicImportSpecifiersOf(bridge)).toEqual(["./transports/better-stack"]);
+    expect(
+      vendorModuleDynamicImportBridgesOf([
+        { specifier: "./probe-bridge", dir: FACADE_DIR, text: bridge },
+      ])
+    ).toEqual(["./probe-bridge"]);
+  });
+
+  it("reads no specifier from a template literal carrying an escape sequence", () => {
+    // `\u0061` below is written `\\u0061` in this TypeScript string, so the
+    // source text the reader sees carries a backslash. The backtick
+    // alternative's character class excludes it, so the template has no
+    // alternative to match: its text is a source spelling rather than a path,
+    // and a bridge spelled this way stays unread.
+    const bridge = "export const vendor = await import(`./transports/better-\\u0061ck`);\n";
+
+    expect(dynamicImportSpecifiersOf(bridge)).toEqual([]);
+    expect(
+      vendorModuleDynamicImportBridgesOf([
+        { specifier: "./probe-bridge", dir: FACADE_DIR, text: bridge },
+      ])
+    ).toEqual([]);
+  });
+
+  it("reads no specifier from a computed concatenation after a string literal", () => {
+    // The literal head names the vendor module, but the first argument is not
+    // a literal: the `(?=[,)])` lookahead of `DYNAMIC_IMPORT_SPECIFIER` wants
+    // the closing quote followed by the `,` or `)` that ends the first
+    // argument, and a ` + suffix` follows instead, so the reader stays silent.
+    // Removing that lookahead makes this case report a bridge.
+    const bridge = 'export const vendor = await import("./transports/better-stack" + suffix);\n';
+
+    expect(dynamicImportSpecifiersOf(bridge)).toEqual([]);
+    expect(
+      vendorModuleDynamicImportBridgesOf([
+        { specifier: "./probe-bridge", dir: FACADE_DIR, text: bridge },
+      ])
+    ).toEqual([]);
   });
 
   it.each([
