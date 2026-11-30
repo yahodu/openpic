@@ -97,6 +97,7 @@ function scriptedTransport(failures: number): ScriptedTransport {
   let calls = 0;
 
   return {
+    verifyWebhook: () => false,
     get outbox(): readonly OutboundMessage[] {
       return outbox;
     },
