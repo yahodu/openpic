@@ -454,3 +454,89 @@ on.
 - **The verdict.** `approved with findings`. Both findings are direction-9 coverage gaps — the
   docblock scope sentence and the string-mention characterization — routed to TEST card
   `t_be1d3245`; nothing in the landing is accepted behaviour.
+
+### The direction-9 argument scope and its follow-up, as landed
+
+The residual direction 9's read scope left open — what the reader reads and what it stays silent on —
+was recorded and pinned by TEST card `t_be1d3245`, which landed as PR
+[#1026](https://github.com/yahodu/openpic-webapp/pull/1026), squash `797af6bf`, head `a05ae31e`,
+under the title `test(logging): OP-142 record the direction-9 argument scope and pin the template /
+attribute shapes`. Every figure below is a re-measure by the reviewer, at the squash named beside it.
+
+- **The landing.** PR [#1026](https://github.com/yahodu/openpic-webapp/pull/1026): one path,
+  `apps/web/src/server/logging/facade-exports.test.ts`, at `+106/−5` (`git show --stat 797af6bf`),
+  tests only, no production code, no `eslint.config.mjs`, and no ADR number, so the ledger and this
+  directory are unchanged. All five removed lines are docblock text; 0 assertion lines changed. The
+  squash sits on `43a7a82a`, the trunk it was reviewed against, and is an ancestor of `origin/main`.
+  The spec blob is `f0022376…` at the reviewed head `a05ae31e` and at the squash, so the merged bytes
+  are the reviewed bytes.
+- **The contract docblock records the argument scope.** Direction 9's bullet states the three
+  spellings that squash read — a plain string literal as the only argument, a no-substitution template
+  literal, and a plain string literal followed by a second (import-attributes) argument — and the two
+  shapes it stays silent on, with the reason: a template with a substitution is computed at run time,
+  and an escape-sequence template is a source spelling rather than a path. A second paragraph records
+  the string-mention **false positive** as measured and kept fail-closed, with a mention inside a
+  comment as the true negative, because every text reader here drops comments first. The stale "reds
+  seven named cases" prose in the direction-9 anchor case became count-free, so it cannot rot again.
+- **The reader was widened behind one lookahead.** `DYNAMIC_IMPORT_SPECIFIER` gained a single-quoted
+  and a backtick alternative beside the double-quoted one, the backtick class excluding a `$`, a
+  backslash and a
+  newline, every alternative is followed by `\s*(?=[,)])`, and `match[1] ?? match[2] ?? match[3]`
+  picks the branch. `exportTargetPathsOf` and the reporting shape are untouched, so the relative,
+  alias, extensioned and nested-directory resolution stays shared with directions 7 and 8.
+- **The spec moved 32 → 38 cases.** 25 → 30 declarations: four new `it(` cases — the no-substitution
+  template bridge, the string-plus-import-attributes bridge, the string mention, the comment true
+  negative — plus one two-row `it.each` (a substituted template's whole specifier, and its head only).
+  0 titles removed. What the squash did not read was the template followed by an import-attributes
+  second argument, which is where F1 below lands.
+- **The gates at `797af6bf`, all re-measured for this record.** The focused spec reads
+  `38 passed (38)`; the whole `unit` project reads `212 passed (212)` files with
+  `3737 passed | 3 skipped (3740)`; `tsc -p apps/web/tsconfig.json --noEmit` exits 0; Prettier is
+  clean on this record; `eslint` reads one pre-existing
+  `security/detect-non-literal-fs-filename` warning at the single `readFileSync` call site, a delta of
+  0; all 15 PR checks on #1026 read `SUCCESS`.
+- **The verdict.** `approved with findings`. Two routed, two recorded:
+  - **F1 (Low) — the docblock undercounted the read set.** It said "Exactly three argument spellings
+    are read … Every other argument stays unread on purpose", while a no-substitution template
+    followed by an import-attributes second argument **is** read. Measured at `797af6bf` through the
+    file's own helpers, ``import(`./transports/better-stack`, { with: {} })`` gives
+    `raw=["./transports/better-stack"]` and `bridged=["./probe-bridge"]` — the same defect class Item A
+    of the card existed to remove, moved one spelling over.
+  - **F2 (Low) — two docblock assertions carried no case.** The escape-sequence template was measured
+    silent but uncased, and removing the `(?=[,)])` lookahead left `38 passed (38)` — re-run for this
+    record at `797af6bf` — so the lookahead's own rule was unenforced.
+  - **F3 (Info, pre-existing) — `loader.import("./x")` is reported**, because `\bimport` matches a
+    method named `import` as readily as the operator. The same fail-closed class as the string
+    mention, and it predates this landing, so it is recorded and not routed.
+  - **F4 (Info) — ``import(`./x$`)`` stays silent**, because the backtick class excludes every `$`, not
+    only `${`. Pathological, recorded, not routed.
+  - F1 and F2 went to TEST card `t_1c65d119`, cited by card id while it was in flight so a renumbering
+    PR could not be misquoted. It has since landed, as the next bullet records.
+- **The routed residual closed.** `t_1c65d119` landed as PR
+  [#1027](https://github.com/yahodu/openpic-webapp/pull/1027), squash `b6bf89a3`, head `f2d1170`, one
+  path at `+72/−20`, the spec blob `3005abf8…` on both the reviewed head and the squash, and its own
+  verdict `approved with findings`, all Info and no cards. Both docblocks now state the rule instead of
+  an enumeration — a first argument that is a literal path, followed by the `,` or `)` that ends it,
+  with or without a second argument — and list the true unread set: substituted templates,
+  escape-sequence templates, computed concatenations, and any specifier that is not a literal. Three
+  characterization pins were added: the template plus import-attributes read, the escape-sequence
+  template silent, and the computed concatenation silent.
+- **All three pins are load-bearing, measured at `b6bf89a3`.** The focused spec reads
+  `41 passed (41)` across 33 declarations, up from 38 across 30. Removing `(?=[,)])` reds exactly
+  "reads no specifier from a computed concatenation after a string literal"
+  (`1 failed | 40 passed (41)`); widening the backtick class to admit a `$` and a backslash reds the
+  plus the two substituted-template rows (`3 failed | 38 passed (41)`); reverting the reader to
+  `43a7a82a` reds the two widened positives plus the template-plus-attributes case
+  (`3 failed | 38 passed (41)`). Each probe was restored byte-identically: `git status --porcelain`
+  prints nothing and the spec hash returns to `3005abf8…`.
+- **The gates at `b6bf89a3`, the trunk this record lands on.** The focused spec reads
+  `41 passed (41)`; the whole `unit` project reads `212 passed (212)` files with
+  `3740 passed | 3 skipped (3743)`; the ADR-number guard reads `29 passed (29)`; `tsc` exits 0 and
+  `prettier --check` is clean on this record. For PR #1026 the §9.2 release re-verifies:
+  `refs/prhead/1026` = `a05ae31e`, the lane branch is absent locally and remotely, and
+  `git worktree prune --dry-run` prints nothing.
+
+**Nothing above is retracted by this append.** `## Context`, `## Decision` and `## Consequences` stand
+as written, and no earlier subsection of this §Review changes state: the record documents what followed
+the PR #1024 landing, not a correction of it. `docs/adr/README.md` is byte-identical, because a
+§Review append consumes no ADR number.
