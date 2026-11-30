@@ -73,6 +73,10 @@ one standing requirement on the workflow: its pattern stays representable as an 
   `13 passed (13)`, and GNU `grep -qP` on the repaired pattern accepted the same six marker rows and
   rejected the same five non-marker lines. The RED is therefore satisfiable by the prescribed fix and
   cannot be satisfied by loosening P2.
+- Landed by the GREEN card `t_fc369c89` on this same branch (PR [#1000](https://github.com/yahodu/openpic-webapp/pull/1000)):
+  the class is `[\u2795\u274c\u270f]` with an optional U+FE0F, and neither the job's guidance line nor
+  `.github/pull_request_template.md` changed. Measured at that head: focused `13 passed (13)` and GNU
+  `grep -qP` accepting the six marker rows and rejecting the five non-marker lines.
 - Two `eslint` warnings ship with the spec — `security/detect-non-literal-fs-filename` (the
   repository-file read every tree-scanning spec carries, e.g. `readme-badges.test.ts`) and
   `security/detect-non-literal-regexp` (precedent: `apps/web/src/test/helpers/plan-name-scan.ts:64`).

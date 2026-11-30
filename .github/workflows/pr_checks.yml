@@ -144,7 +144,7 @@ jobs:
             exit 1
           fi
 
-          if ! echo "$PR_BODY" | grep -qP '\|\s*[➕❌✏️]\s*\|'; then
+          if ! echo "$PR_BODY" | grep -qP '\|\s*[➕❌✏]️?\s*\|'; then
             echo "❌ No documented env variable changes found in the table."
             echo "   Use ➕ for added, ❌ for removed, ✏️ for modified."
             exit 1
