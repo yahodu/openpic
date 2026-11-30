@@ -40,16 +40,23 @@ import * as logging from "@/server/logging";
  *   7. no such one-hop module re-exports the vendor *module* by path:
  *      `export * as vendor from "./transports/better-stack"` carries no factory
  *      literal, so direction 6 reads it as clean while `vendor.betterStackTransport`
- *      is back on the barrel. The rule is path-based — a nested specifier that
- *      resolves to the vendor transport module is an offence on its own — and it
- *      is reported as the offending module specifier, never as file text.
+ *      is back on the barrel. The rule is the resolved path — a *relative* nested
+ *      specifier that resolves to the vendor transport module is an offence on its
+ *      own — and it is reported as the offending module specifier, never as file
+ *      text. Like direction 6, the scan reads relative specifiers only, so an
+ *      aliased (`@/server/logging/transports/better-stack`) or extensioned
+ *      (`…/better-stack.js`) nested specifier is outside both; both readings are
+ *      recorded as residual holes, not pinned here.
  *
  * Directions 6 and 7 stop at one hop and at the factory name / module path. They
- * stay blind to a type-only bridge (`export type { VendorOptions } from
- * "./probe-bridge"`, the bridge re-aliasing the vendor options type) on purpose:
- * a type cannot build a transport. The factory name is also the determinate rule
- * for a module's *contents*, because `types.ts` itself declares
- * `BetterStackTransportOptions`.
+ * stay blind to the type-only *name* bridge at the barrel (`export type {
+ * VendorOptions } from "./probe-bridge"`, the bridge re-aliasing the vendor
+ * options type) on purpose: a type cannot build a transport. Direction 7 is
+ * path-based and does not special-case `export type`, so a one-hop module that
+ * re-exports the vendor module by path under a type-only clause is reported
+ * (fail closed; `types.ts` is the declared home of that options type). The
+ * factory name is also the determinate rule for a module's *contents*, because
+ * `types.ts` itself declares `BetterStackTransportOptions`.
  *
  * Directions 2, 4, 5, 6 and 7 read text, not types: TypeScript cannot assert the
  * absence of an export (`@ts-expect-error` passes in both states of the world,
@@ -462,8 +469,10 @@ describe("logging façade — no vendor transport (ADR-0999 K1)", () => {
     const modules = oneHopModuleSourcesOf(FACADE_DIR, FACADE_SOURCE);
 
     // A scan that finds nothing proves nothing: every re-exported module must
-    // resolve to a file whose text was read, and that text must carry the
-    // export statements this scan looks for.
+    // resolve to a file whose text was read, and every one of those texts must
+    // carry the export statements this scan reads. None of today's four
+    // one-hop modules re-exports anything, so the nested scan itself is proven
+    // by the synthetic controls below, not by live data.
     expect(specifiers.length).toBeGreaterThan(0);
     expect(modules.map((module) => module.specifier)).toEqual(specifiers);
     expect(modules.map((module) => exportStatementsOf(module.text).length > 0)).toEqual(
