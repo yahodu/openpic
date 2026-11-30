@@ -1,8 +1,8 @@
-# ADR-1000 — the `MessageTransport` port owns inbound webhook verification
+# ADR-1001 — the `MessageTransport` port owns inbound webhook verification
 
 - **Status:** Accepted · **Date:** 2026-11-30
 - **Card:** ADR-0998 D5 TEST `t_038a90fd` (openpic-webapp-testcase-writer) · **Branch:** `OP-142-task-novu-webhook-verify-port-seam` · **Worktree:** `/root/openpic/openpic-webapp/.worktrees/t_038a90fd`
-- **Lane:** board-wide / process · **Consumes:** `1000` — a **pool draw**, because the `0300`–`0319` block is exhausted ([ADR-0300](ADR-0300-adr-number-range-allocation-policy.md) §11 item 18). `0998` is the provider-decoupling audit this card implements, and `0999` is reserved by the decision card `t_1c1ba6d1`, so this record draws `1000` and the four pool-mirror cells that read `0999` advance to **`1001`** (§Numbering)
+- **Lane:** board-wide / process · **Consumes:** `1001` — a **pool draw**, because the `0300`–`0319` block is exhausted ([ADR-0300](ADR-0300-adr-number-range-allocation-policy.md) §11 item 18). `0998` is the provider-decoupling audit this card implements and `0999` is reserved by the decision card `t_1c1ba6d1`; `1000` was drawn six minutes earlier by `t_4bd8b1cc`'s ADR-1000 record (PR [#997](https://github.com/yahodu/openpic-webapp/pull/997), minted `06:15:00Z` against this branch's `06:21:29Z`), so under ADR-0300's "the record that merges second moves" this lane renumbers to `1001` and the four pool-mirror cells advance to **`1002`** (§Review round 1, F1)
 - **Spec sources:** `apps/web/src/server/notifications/message-transport.ts` (the port), `apps/web/src/app/api/v1/webhooks/novu/route.ts` (the inbox), `apps/web/src/server/adapters/novu/novu-transport.ts` and `apps/web/src/server/adapters/memory-message-transport.ts` (the two shipped adapters), `apps/web/src/server/adapters/message-transport-provider.ts` (the composition root)
 - **Consumers:** `apps/web/src/test/unit/message-transport-webhook-verification.test.ts`, `apps/web/src/test/integration/webhook-novu-port-verification.test.ts`, `apps/web/src/test/unit/eslint/novu-route-verification-seam.test.ts`
 - **Relates to:** [ADR-0001](ADR-0001-ports-and-adapters.md) (ports and adapters), [ADR-0998](ADR-0998-provider-naming-and-selector-vocabulary.md) (D5, the asymmetry this record closes), [ADR-0383](ADR-0383-op105-memory-payment-provider-red.md) / [ADR-0384](ADR-0384-op105-memory-payment-provider-green.md) (the memory payment adapter that mirrors a vendor scheme — the precedent the memory transport follows), [ADR-0875](ADR-0875-op137-delivery-receipts-red.md) (the Svix receipt path this record re-points at the port), [ADR-0302](ADR-0302-adr-number-guard-contract.md) (the guard conventions this record follows), [ADR-0319](ADR-0319-every-adr-record-carries-a-ledger-row.md) (this record's own ledger row)
@@ -90,61 +90,88 @@ them to build the record); their **meaning** moves.
 | ----------------------------------------------------------------------- | ----------- | ----: | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `apps/web/src/test/unit/message-transport-webhook-verification.test.ts` | unit        |    26 | the port declares the member (compile-time conditional type plus a runtime `typeof`); both adapters accept a valid Svix delivery and a rotated header whose **second** `v1` entry matches; eight refusal arms per adapter (tampered body, stale timestamp, non-`v1` prefix, no headers, missing signature header, empty signature header, `undefined` signature header, another key); a blank secret refuses the empty-key signature; a transport built with no secret refuses everything; the composition root wires `NOVU_WEBHOOK_SECRET` into the memory adapter and fails closed when it is blank |
 | `apps/web/src/test/integration/webhook-novu-port-verification.test.ts`  | integration |     3 | a **valid** Svix delivery is refused `401 invalid_signature` with no write when the port answers `false`; a delivery whose signature Svix would reject is accepted `200 received`, recorded once and scheduled when the port answers `true`; the port is handed the raw body byte for byte and the three headers                                                                                                                                                                                                                                                                                      |
-| `apps/web/src/test/unit/eslint/novu-route-verification-seam.test.ts`    | unit        |     3 | the route's **syntax tree** names no `createHmac`, `timingSafeEqual`, `signingKey`, `signatureMatches` or `getNovuRuntimeConfig`, and imports `getNotificationTransport` from the service module                                                                                                                                                                                                                                                                                                                                                                                                      |
+| `apps/web/src/test/unit/eslint/novu-route-verification-seam.test.ts`    | unit        |     4 | the route's **syntax tree** names no `createHmac`, `timingSafeEqual`, `signingKey`, `signatureMatches`, `getNovuRuntimeConfig` or `NOVU_WEBHOOK_SECRET` as an identifier **and** spells none of them as a computed string-literal member (`nodeCrypto["createHmac"]`); its `node:crypto` import clause binds **only** `createHash` — no namespace binding, no default binding, no second primitive — and `node:crypto` is never reached by `import()`/`require()`; the route imports `getNotificationTransport` from the service module                                                               |
 
 The source pin reads the TypeScript AST rather than the text, so a docblock may
 explain Svix while the module cannot implement it. `createHash` (the hashed-IP
 log field) is deliberately permitted — an IP digest is not vendor knowledge.
+Because an identifier census alone is shape-limited (round 1 found that
+`import * as nodeCrypto` plus `nodeCrypto["createHmac"]` passed all three
+earlier cases), the pin also counts computed string-literal member names and
+reads the `node:crypto` import clause itself: a second primitive cannot enter
+the module without either a named import, a namespace/default binding or a
+dynamic reach, and all three are refused.
 
 ## Evidence
 
-RED at the branch cut (`origin/main` `5924da3a`), all 32 cases failing for the
+RED at the branch cut (`origin/main` `5924da3a`), all 33 cases failing for the
 right reason:
 
 ```text
 unit      message-transport-webhook-verification.test.ts   26 failed (26)
-unit      novu-route-verification-seam.test.ts              3 failed (3)
+unit      novu-route-verification-seam.test.ts              4 failed (4)
 integration webhook-novu-port-verification.test.ts          3 failed (3)
 ```
 
 The unit failures name the missing contract rather than a bare `TypeError`
 (`the MessageTransport port must declare verifyWebhook(rawBody, headers): boolean
-(ADR-1000)`); the integration failures are assertion-level and bidirectional
+(ADR-1001)`); the integration failures are assertion-level and bidirectional
 (`expected 200 to be 401` for a valid signature the port refutes, `expected 401
 to be 200` for an invalid one the port accepts, `expected "vi.fn()" to be called
-1 times, but got 0 times` for the arguments arm). `tsc -p apps/web/tsconfig.json`
-reports exactly the five intended missing-API errors and nothing else; ESLint
+1 times, but got 0 times` for the arguments arm); the four source cases fail on
+the measured identifiers (`createHmac: true`, `getNovuRuntimeConfig: true`), the
+`node:crypto` import clause (`["createHash","createHmac","timingSafeEqual"]`)
+and the absent service import. `tsc -p apps/web/tsconfig.json --noEmit` reports
+exactly five errors, all in the unit spec and all intended: the conditional-type
+pin (`TS2322`), the two option-object calls (`TS2554`/`TS2353`), the second
+`TS2554` and the runtime `transport.verifyWebhook` read (`TS2339`). ESLint
 reports 0 errors on all three files (one
 `security/detect-non-literal-fs-filename` warning, the class every tree-reading
 spec in this repo already carries).
 
 **The contract is satisfiable as written.** A throwaway near-fix (the member on
-the port, a shared Svix verifier, `webhookSecret` on both adapters' options, the
-composition root passing the configured secret, the route asking the port) made
-all 32 cases pass, and left the five shipped suites green: the receipt path
-`webhook-novu-receipts.test.ts` and both suppression-strength suites (32), the
-contact digest (part of the same 32), `novu-transport.test.ts` and
-`notification-fan-out.test.ts` (32), `message-transport-provider.test.ts` (3).
-The probe was then deleted; `git status` shows the three spec files only.
+the port, a shared Svix verifier with the replay window and the fail-closed blank
+secret, `webhookSecret` on both adapters' options, the composition root passing
+the configured secret, the route asking the port and keeping only its timestamp
+pre-check) made all 33 cases pass and left the shipped suites green: `59 passed
+(59)` across `webhook-novu-receipts`, `novu-transport`, `notification-fan-out`
+and both receipt-suppression strengths. The probe was then deleted; `git status`
+shows the three spec files and the ADR rename only.
 
-**Each pin bites.** Three mutations of the probe red exactly their own arms and
+**Each pin bites.** Five mutations of the probe red exactly their own arms and
 nothing else:
 
-| Mutation                            | Cases that red                                                                                         |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| accept any signature version prefix | the two `version prefix is not v1` arms                                                                |
-| widen the replay window by 10^6     | the two `outside the ±300 s replay window` arms                                                        |
-| treat a blank secret as a wildcard  | the two `secret is blank` arms, `built without a secret`, and the composition root's blank-secret case |
+| Mutation                                              | Cases that red                                                                                      |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
+| accept any signature version prefix                   | 2 — the two `version prefix is not v1` arms                                                         |
+| widen the replay window past the stale arm            | 2 — the two `outside the ±300 s replay window` arms                                                 |
+| treat a blank secret as a wildcard                    | 4 — both adapters' blank secret, `built without a secret`, the composition root's blank-secret case |
+| `import * as nodeCrypto` + `nodeCrypto["createHmac"]` | 2 — the algorithm case (`computedCreateHmac: true`) and the import-clause case (`namespaceImports`) |
+| `await import("node:crypto")` inside the handler      | 1 — the import-clause case (`dynamicImports: 1`)                                                    |
 
 ## Consequences
 
-- **The GREEN must add a `verifyWebhook` to the port's hand-written test
-  doubles.** Eight shipped specs assign an object literal to `MessageTransport`
-  (`acceptingTransport()` in five digest-flush suites, `failing` in
-  `notification-otp-delivery.test.ts`, `failingTransport` in
-  `event-invitations.test.ts`). A required member makes those literals a
-  type error; each needs one line. This is expected, and it is the only
-  production-visible ripple outside the lane's four files.
+- **The GREEN owes `verifyWebhook` to 24 hand-written transport doubles across
+  14 shipped spec files.** Measured by adding the member to `MessageTransport`
+  and running `tsc -p apps/web/tsconfig.json --noEmit` (probe reverted): with
+  both adapters already implementing it, the remaining
+  `TS2741 'verifyWebhook' is missing` errors are **24, over 14 files** —
+  `notification-digest-flush-claim-lease` (4),
+  `notification-digest-flush-overlap-single-send` (3),
+  `notification-digest-flush-daily-cap` (2),
+  `notification-digest-flush-daily-cap-redelivery` (2),
+  `notification-digest-flush-non-retryable` (2),
+  `notification-digest-flush-non-retryable-bound` (2),
+  `notification-otp-delivery` (2), `notification-bounded-sweeps` (1),
+  `notification-digest-flush-failure` (1),
+  `notification-digest-flush-unrecorded-bound` (1),
+  `notification-dispatch-retry` (1), `notification-dispatch-retry-cap` (1),
+  `notification-redelivery-body-retention` (1), `event-invitations` (1).
+  Most are typed as a local alias extending the port (`ScriptedTransport`,
+  `AlwaysFailingTransport`, `DelayingTransport`, `CountingTransport`), so each
+  needs one line. The two adapters account for the other two errors while
+  unimplemented (26 `TS2741` in total). This is the only ripple outside the
+  lane's five production files.
 - **The route keeps its timestamp pre-check.** The port answers `false` for a
   stale delivery too, but the pre-check is what preserves the `stale_signature`
   code the shipped contract publishes (ADR-0998's non-goal: do not change the
@@ -154,14 +181,51 @@ nothing else:
   route's `node:crypto` use" is read as "delete the vendor scheme", because an
   IP digest is not vendor knowledge and the log-hygiene pin (I11) asserts its
   shape.
-- **The four pool-mirror cells must end at `1001`.** The decision card
-  `t_1c1ba6d1`'s record draws the pool number immediately below this one and
-  advances the same four cells; whichever lands second must not rewind them
-  below `1001`.
+- **The four pool-mirror cells must end at `1002`.** This record consumes
+  `1001`; `1000` belongs to `t_4bd8b1cc`'s record (PR #997) and `0999` to the
+  decision card `t_1c1ba6d1`. ADR-0300's "the record that merges second moves"
+  makes this lane the one that renumbers, and whichever of the two pool records
+  lands second must leave the four cells at `1002`.
+- **The `webhook_secret_not_configured` warn reason narrows away, and that is
+  recorded rather than pinned.** With verification behind the port, a per-request
+  blank-secret reason would need the route to read the deployment's configuration
+  again (or the port to answer more than a boolean, which D1 forbids). So the
+  reason is dropped: an unconfigured adapter fails closed, the request is refused
+  `401 invalid_signature`, and the warn carries the ordinary `signature_mismatch`
+  reason. This is the payment inbox's shape — measured at
+  `apps/web/src/app/api/v1/webhooks/[provider]/route.ts:146-162`, whose only
+  reasons are `missing_signature_headers`, `unparseable_timestamp`,
+  `stale_timestamp` and `signature_mismatch`, with no "unconfigured" arm. The
+  fail-closed behaviour itself stays pinned at the adapter layer (both blank-secret
+  arms plus the composition-root case) and the published `401` body does not
+  change. (Round 1 F4: narrowing recorded instead of pinned because nothing the
+  route can observe distinguishes "blank secret" from "bad signature".)
 - **Not pinned here:** that the route passes **only** the three `webhook-*`
   headers (a superset would also verify), and that the adapter's option is
   optional rather than required. Both are deliberately left to the GREEN; the
   member's behaviour is what the tests fix.
+
+## Review round 1
+
+The round-1 review of PR [#998](https://github.com/yahodu/openpic-webapp/pull/998)
+at head `dd1d6f3d` reproduced the pins independently (29 RED, `tsc` 5,
+`adr-*` guards `396 passed (396)`), proved satisfiability with its own near-fix,
+and required four changes. All four are closed here.
+
+| Finding                                                                                                          | Resolution                                                                                                                                                                                                                                                            |
+| ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **F1** (Critical) — `1000` was already held by open PR #997, minted `06:15:00Z`; measured `{"code":"duplicate"}` | Renumbered to **`1001`**: file renamed, title, `Consumes`, ledger row and link updated, and the four pool-mirror cells moved to **`1002`**. #997 keeps `1000`.                                                                                                        |
+| **F2** (Medium) — ripple census wrong by 3× ("eight doubles")                                                    | Re-measured with the member on the port: **24 `TS2741` over 14 spec files** (26 including the two adapters while unimplemented). §Consequences and the GREEN card now carry the measured per-file list.                                                               |
+| **F3** (Low) — the identifier pin missed `import * as nodeCrypto` + `nodeCrypto["createHmac"]` (`3 passed (3)`)  | Closed: the source spec counts computed string-literal member names and reads the `node:crypto` import clause plus dynamic reaches. Measured: the namespace+bracket shape reds 2 arms, `await import("node:crypto")` reds 1, and the honest route still passes all 4. |
+| **F4** (Low) — `webhook_secret_not_configured` survives only if the route keeps a config pre-check               | Recorded as a **narrowing** in §Consequences, with the payment inbox measured as the symmetry model; the fail-closed refusal stays pinned at the adapter layer, and the `401` body is unchanged.                                                                      |
+| **F5** (Low) — the pin PR was opened non-draft                                                                   | The reviewer converted #998 to a draft; this round keeps it a draft (a RED pin PR must not be mergeable).                                                                                                                                                             |
+
+Residual limits of the source pin, recorded rather than claimed closed: it
+cannot see `process.getBuiltinModule("node:crypto")`, a member name assembled by
+concatenation (`x["create" + "Hmac"]`), or an algorithm imported from a module
+other than `node:crypto`. The behavioural integration arms are the second line
+of defence: any private copy that runs before the port changes the accept/refuse
+answer, and cases 1 and 2 of `webhook-novu-port-verification.test.ts` red.
 
 ## Out of scope
 

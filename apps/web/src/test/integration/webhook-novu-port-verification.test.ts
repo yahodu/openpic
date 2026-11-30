@@ -44,7 +44,7 @@ import { MONGO_READY_HOOK_TIMEOUT_MS } from "../helpers/db";
 /**
  * Integration / contract — `POST /api/v1/webhooks/novu` takes its answer from
  * the `MessageTransport` port's `verifyWebhook` member (ADR-0998 D5, recorded
- * here as ADR-1000).
+ * here as ADR-1001).
  *
  * The user story: *as the platform I want the notification webhook inbox to be
  * vendor-neutral, so that a change of notification vendor edits the adapter and
