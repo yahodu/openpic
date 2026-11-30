@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -14,7 +15,7 @@ import * as logging from "@/server/logging";
  * second, unselected way to build a transport. It bypasses `LOG_TRANSPORTS`,
  * which is the one seam a log-shipping swap is priced at (ADR-0998 **D6**).
  *
- * Five directions are pinned:
+ * Six directions are pinned:
  *   1. the runtime namespace does not carry `betterStackTransport`;
  *   2. no *export statement* in `index.ts` names `betterStackTransport` or
  *      `BetterStackTransportOptions`;
@@ -23,14 +24,27 @@ import * as logging from "@/server/logging";
  *   4. no export statement is a star re-export: `export * from "./types"` (and
  *      the `export type *` spelling) puts `BetterStackTransportOptions` back on
  *      the barrel without naming it, so directions 1 and 2 are both blind to
- *      it;
+ *      it. The report keeps the fail-closed arm — an export form the contract
+ *      does not recognise — in its own bucket, so a failure names the shape
+ *      that widened the barrel instead of sending the reader after a star
+ *      export that does not exist;
  *   5. no import statement names `BetterStackTransportOptions`, not even under
  *      an alias: `import type { … as VendorOptions } …` plus
  *      `export type { VendorOptions }` re-exports the vendor options type while
  *      the export list (2) reads only an invented name and the runtime
- *      namespace (1) is blind to types.
+ *      namespace (1) is blind to types;
+ *   6. no module the barrel re-exports one hop away (`export … from "./…"`)
+ *      mentions the vendor factory: directions 1, 2, 4 and 5 are text-scoped to
+ *      `index.ts`, so `export { buildVendorTransport } from "./probe-bridge"`
+ *      over a sibling that re-exports the factory passes every one of them.
  *
- * Directions 2, 4 and 5 read text, not types: TypeScript cannot assert the
+ * Direction 6 stops at one hop and at the factory name. It stays blind to a
+ * type-only bridge (`export type { VendorOptions } from "./probe-bridge"`, the
+ * bridge re-aliasing the vendor options type) on purpose: a type cannot build a
+ * transport. The factory name is also the determinate rule for a module's
+ * *contents*, because `types.ts` itself declares `BetterStackTransportOptions`.
+ *
+ * Directions 2, 4, 5 and 6 read text, not types: TypeScript cannot assert the
  * absence of an export (`@ts-expect-error` passes in both states of the world,
  * and the repository uses none under `apps/web/src/test/**`). The scans are
  * scoped to statements on purpose — `index.ts` imports the vendor factory and
@@ -41,8 +55,19 @@ import * as logging from "@/server/logging";
 /** The vendor names the façade must never hand to a caller (ADR-0999 K1). */
 const VENDOR_NAMES = ["betterStackTransport", "BetterStackTransportOptions"] as const;
 
+/** The one name a re-exported module must not mention — it builds a transport. */
+const VENDOR_FACTORY = "betterStackTransport";
+
+/** Directory of this spec — the façade's own directory, one hop's origin. */
+const FACADE_DIR = fileURLToPath(new URL(".", import.meta.url));
+
+/** Read a UTF-8 file. This spec's single `readFileSync` call site. */
+function readUtf8(path: string): string {
+  return readFileSync(path, "utf8");
+}
+
 /** The façade source this spec scans, resolved from the spec's own location. */
-const FACADE_SOURCE = readFileSync(fileURLToPath(new URL("./index.ts", import.meta.url)), "utf8");
+const FACADE_SOURCE = readUtf8(fileURLToPath(new URL("./index.ts", import.meta.url)));
 
 /**
  * The export forms the barrel may widen through. A star re-export is
@@ -57,6 +82,9 @@ const NAMED_EXPORT_STATEMENT = [
 
 /** A star re-export — `export * from "…"` or `export type * from "…"`. */
 const STAR_EXPORT_STATEMENT = /^export (?:type )?\*/;
+
+/** A relative module specifier named by an `export … from "…"` statement. */
+const RE_EXPORT_SPECIFIER = /^export\b[\s\S]*?\bfrom\s+["'](\.{1,2}\/[^"']*)["']/;
 
 /** Drop comments so a docblock mention of a name is not read as an export. */
 function withoutComments(source: string): string {
@@ -99,16 +127,98 @@ function exportStatementsOf(source: string): string[] {
 }
 
 /**
- * Return the export statements of `source` that widen the barrel through
+ * The two ways an `export` statement can widen the barrel past a named export.
+ *
+ * They are reported apart on purpose: a star re-export and a declaration form
+ * this contract does not recognise are different shapes, and a single list
+ * would send a reader hunting a star export that does not exist.
+ */
+interface WideningReport {
+  /** `export * from "…"` / `export type * from "…"` — the star shapes. */
+  starReExports: string[];
+  /** Export forms the contract does not recognise. Fail closed on them. */
+  unrecognisedForms: string[];
+}
+
+/**
+ * Classify the export statements of `source` that widen the barrel through
  * anything but a named export: a star re-export, or an export form this
  * contract does not recognise.
  */
-function wideningExportStatementsOf(source: string): string[] {
-  return exportStatementsOf(source).filter(
-    (statement) =>
-      STAR_EXPORT_STATEMENT.test(statement) ||
-      !NAMED_EXPORT_STATEMENT.some((form) => form.test(statement))
-  );
+function wideningReportOf(source: string): WideningReport {
+  const report: WideningReport = { starReExports: [], unrecognisedForms: [] };
+
+  for (const statement of exportStatementsOf(source)) {
+    if (STAR_EXPORT_STATEMENT.test(statement)) {
+      report.starReExports.push(statement);
+    } else if (!NAMED_EXPORT_STATEMENT.some((form) => form.test(statement))) {
+      report.unrecognisedForms.push(statement);
+    }
+  }
+
+  return report;
+}
+
+/** A module the barrel re-exports, with the source that module carries. */
+interface OneHopSource {
+  specifier: string;
+  text: string;
+}
+
+/** The relative module specifiers of every `export … from "…"` statement. */
+function reExportSpecifiersOf(source: string): string[] {
+  const specifiers: string[] = [];
+
+  for (const statement of exportStatementsOf(source)) {
+    const specifier = RE_EXPORT_SPECIFIER.exec(statement)?.[1];
+
+    if (specifier !== undefined) {
+      specifiers.push(specifier);
+    }
+  }
+
+  return specifiers;
+}
+
+/**
+ * Read the module a relative specifier names, one hop from `dir`: `./x` is
+ * `<dir>/x.ts`, or `<dir>/x/index.ts` when that is the file that exists.
+ * Returns `undefined` when neither exists, so the caller can report it.
+ */
+function readOneHopModule(dir: string, specifier: string): string | undefined {
+  for (const candidate of [join(dir, `${specifier}.ts`), join(dir, specifier, "index.ts")]) {
+    try {
+      return readUtf8(candidate);
+    } catch {
+      // Not this shape; try the next candidate.
+    }
+  }
+
+  return undefined;
+}
+
+/**
+ * Return every re-exported module of `source` that `readModule` can resolve.
+ *
+ * `readModule` is injected so the case can run the same predicate over a
+ * synthetic bridge: a resolver that silently resolves nothing would otherwise
+ * pass the scan.
+ */
+function oneHopReExportSourcesOf(
+  source: string,
+  readModule: (specifier: string) => string | undefined
+): OneHopSource[] {
+  const sources: OneHopSource[] = [];
+
+  for (const specifier of reExportSpecifiersOf(source)) {
+    const text = readModule(specifier);
+
+    if (text !== undefined) {
+      sources.push({ specifier, text });
+    }
+  }
+
+  return sources;
 }
 
 /**
@@ -173,20 +283,34 @@ describe("logging façade — no vendor transport (ADR-0999 K1)", () => {
     );
   });
 
-  it("cannot widen its barrel through a star re-export", () => {
+  it("cannot widen its barrel through a star re-export or an unrecognised export form", () => {
     const statements = exportStatementsOf(FACADE_SOURCE);
 
     // A scan that finds nothing proves nothing: the export list must be read.
     expect(statements.length).toBeGreaterThan(0);
 
-    // Controls: both star spellings are widening shapes the filter must catch
-    // (a `\b`-anchored `export type` arm would miss the second), while a named
-    // re-export list stays allowed — direction 2 already scans it for names.
-    expect(wideningExportStatementsOf('export * from "./types";')).toHaveLength(1);
-    expect(wideningExportStatementsOf('export type * from "./types";')).toHaveLength(1);
-    expect(wideningExportStatementsOf('export type { LogEntry } from "./types";')).toEqual([]);
+    // Controls: both star spellings are widening shapes the report must catch
+    // (a `\b`-anchored `export type` arm would miss the second), the
+    // fail-closed arm must report an unrecognised declaration form as an
+    // unrecognised form rather than as a star, and a named re-export list stays
+    // allowed — direction 2 already scans it for names.
+    expect(wideningReportOf('export * from "./types";').starReExports).toHaveLength(1);
+    expect(wideningReportOf('export type * from "./types";').starReExports).toHaveLength(1);
+    expect(
+      wideningReportOf("export async function probeWidened(): Promise<void> {}").unrecognisedForms
+    ).toHaveLength(1);
+    expect(
+      wideningReportOf("export async function probeWidened(): Promise<void> {}").starReExports
+    ).toEqual([]);
+    expect(wideningReportOf('export type { LogEntry } from "./types";')).toEqual({
+      starReExports: [],
+      unrecognisedForms: [],
+    });
 
-    expect(wideningExportStatementsOf(FACADE_SOURCE)).toEqual([]);
+    expect(wideningReportOf(FACADE_SOURCE)).toEqual({
+      starReExports: [],
+      unrecognisedForms: [],
+    });
   });
 
   it("never imports the vendor options type, not even under an alias", () => {
@@ -211,5 +335,43 @@ describe("logging façade — no vendor transport (ADR-0999 K1)", () => {
     );
 
     expect(offending).toEqual([]);
+  });
+
+  it("cannot reach the vendor factory through a one-hop re-exported module", () => {
+    const specifiers = reExportSpecifiersOf(FACADE_SOURCE);
+
+    // A scan that finds nothing proves nothing: the re-export list must be read.
+    expect(specifiers.length).toBeGreaterThan(0);
+
+    const resolved = oneHopReExportSourcesOf(FACADE_SOURCE, (specifier) =>
+      readOneHopModule(FACADE_DIR, specifier)
+    );
+
+    // Every re-exported module must resolve to a file: a partial scan proves
+    // less than it claims, so an unresolved specifier fails here, by name.
+    expect(resolved.map((entry) => entry.specifier)).toEqual(specifiers);
+
+    // Control: the same predicate over the synthetic one-hop bridge must report
+    // exactly one offending source. A resolver that reads nothing, or the wrong
+    // file, would pass the real scan below silently.
+    const bridge = new Map([
+      [
+        "./probe-bridge",
+        'import { betterStackTransport } from "./transports/better-stack";\n' +
+          "export const buildVendorTransport = betterStackTransport;\n",
+      ],
+      ["./transports/composite", "export const compositeTransport = {};\n"],
+    ]);
+    const controlled = oneHopReExportSourcesOf(
+      'export { buildVendorTransport } from "./probe-bridge";\n' +
+        'export { compositeTransport } from "./transports/composite";\n',
+      (specifier) => bridge.get(specifier)
+    ).filter((entry) => entry.text.includes(VENDOR_FACTORY));
+
+    expect(controlled.map((entry) => entry.specifier)).toEqual(["./probe-bridge"]);
+
+    const offending = resolved.filter((entry) => entry.text.includes(VENDOR_FACTORY));
+
+    expect(offending.map((entry) => entry.specifier)).toEqual([]);
   });
 });
