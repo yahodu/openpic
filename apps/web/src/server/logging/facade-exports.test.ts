@@ -40,13 +40,21 @@ import * as logging from "@/server/logging";
  *   7. no such one-hop module re-exports the vendor *module* by path:
  *      `export * as vendor from "./transports/better-stack"` carries no factory
  *      literal, so direction 6 reads it as clean while `vendor.betterStackTransport`
- *      is back on the barrel. The rule is the resolved path — a *relative* nested
- *      specifier that resolves to the vendor transport module is an offence on its
- *      own — and it is reported as the offending module specifier, never as file
- *      text. Like direction 6, the scan reads relative specifiers only, so an
- *      aliased (`@/server/logging/transports/better-stack`) or extensioned
- *      (`…/better-stack.js`) nested specifier is outside both; both readings are
- *      recorded as residual holes, not pinned here.
+ *      is back on the barrel. The rule is the resolved path — a nested specifier
+ *      that resolves to the vendor transport module is an offence on its own — and
+ *      it is reported as the offending module specifier, never as file text. All
+ *      three spellings a one-hop module can reach a sibling by are pinned, at the
+ *      barrel level and inside the module: relative (`./transports/better-stack`),
+ *      alias (`@/server/logging/transports/better-stack`, resolved through a
+ *      one-entry table that mirrors `apps/web/tsconfig.json` `paths`,
+ *      `{ "@/*": ["./src/*"] }`, with the `src` root derived positionally from this
+ *      spec's own location, so the tsconfig is never read: this spec still reads
+ *      exactly one file, the barrel it scans) and extensioned (`…/better-stack.js`,
+ *      whose `.js`/`.ts`/`.tsx` suffix is stripped before the candidate shapes are
+ *      appended, because `moduleResolution: "Bundler"` maps `./x.js` to `x.ts`).
+ *      One reading stays out of scope: a bare package specifier (`pino`,
+ *      `@scope/pkg`). It cannot name a file inside the logging directory without an
+ *      alias, and resolving a package entry would need `node_modules`.
  *
  * Directions 6 and 7 stop at one hop and at the factory name / module path. They
  * stay blind to the type-only *name* bridge at the barrel (`export type {
@@ -100,8 +108,13 @@ const NAMED_EXPORT_STATEMENT = [
 /** A star re-export — `export * from "…"` or `export type * from "…"`. */
 const STAR_EXPORT_STATEMENT = /^export (?:type )?\*/;
 
-/** A relative module specifier named by an `export … from "…"` statement. */
-const RE_EXPORT_SPECIFIER = /^export\b[\s\S]*?\bfrom\s+["'](\.{1,2}\/[^"']*)["']/;
+/**
+ * A module specifier named by an `export … from "…"` statement: relative
+ * (`./`, `../`) or alias (`@/`). A bare package specifier (`pino`,
+ * `@scope/pkg`) is deliberately not a specifier this scan reads — see
+ * `exportBasePathOf`.
+ */
+const RE_EXPORT_SPECIFIER = /^export\b[\s\S]*?\bfrom\s+["']((?:\.{1,2}\/|@\/)[^"']*)["']/;
 
 /** Drop comments so a docblock mention of a name is not read as an export. */
 function withoutComments(source: string): string {
@@ -198,20 +211,64 @@ function reExportSpecifiersOf(source: string): string[] {
 }
 
 /**
- * The file paths a relative specifier can name, one hop from `dir`: `./x` is
- * `<dir>/x.ts`, or `<dir>/x/index.ts`. Order matters — the file shape wins.
+ * The alias table this spec resolves `@/` specifiers through. It mirrors
+ * `apps/web/tsconfig.json` `paths` (`{ "@/*": ["./src/*"] }`) — one entry — and
+ * is derived positionally from this spec's own location: the façade directory
+ * is `<web-app>/src/server/logging`, so two levels up is `<web-app>/src`. The
+ * tsconfig is deliberately not read: this spec reads exactly one file, the
+ * barrel it scans.
  */
-function oneHopCandidatePathsOf(dir: string, specifier: string): string[] {
-  return [join(dir, `${specifier}.ts`), join(dir, specifier, "index.ts")];
+const ALIAS_TABLE = [{ prefix: "@/", target: join(FACADE_DIR, "..", "..") }] as const;
+
+/**
+ * The path a specifier is resolved against, or `undefined` when no reading
+ * applies. Relative (`./`, `../`) specifiers resolve against `dir`; an alias
+ * (`@/…`) resolves against its table entry's target. A bare package specifier
+ * (`pino`, `@scope/pkg`) has no reading: it cannot name a file inside the
+ * logging directory without an alias, and resolving a package entry would need
+ * `node_modules`.
+ */
+function exportBasePathOf(dir: string, specifier: string): string | undefined {
+  const alias = ALIAS_TABLE.find((entry) => specifier.startsWith(entry.prefix));
+
+  if (alias !== undefined) {
+    return join(alias.target, specifier.slice(alias.prefix.length));
+  }
+
+  if (specifier.startsWith("./") || specifier.startsWith("../")) {
+    return join(dir, specifier);
+  }
+
+  return undefined;
 }
 
 /**
- * Read the module a relative specifier names, one hop from `dir`: `./x` is
- * `<dir>/x.ts`, or `<dir>/x/index.ts` when that is the file that exists.
- * Returns `undefined` when neither exists, so the caller can report it.
+ * One trailing module extension a bundler-style specifier may carry.
+ * `moduleResolution: "Bundler"` maps `./x.js` to `x.ts`, so the suffix is
+ * stripped before the candidate shapes are appended; without it
+ * `./transports/better-stack.js` would only ever name `better-stack.js.ts`.
+ */
+const MODULE_EXTENSION = /\.(?:js|ts|tsx)$/;
+
+/**
+ * The file paths a specifier can name, one hop from `dir`: `./x` is
+ * `<dir>/x.ts`, or `<dir>/x/index.ts`. Order matters — the file shape wins.
+ * An alias or bare specifier is resolved by `exportBasePathOf`, so both
+ * directions share this one resolver.
+ */
+function exportTargetPathsOf(dir: string, specifier: string): string[] {
+  const base = exportBasePathOf(dir, specifier.replace(MODULE_EXTENSION, ""));
+
+  return base === undefined ? [] : [`${base}.ts`, join(base, "index.ts")];
+}
+
+/**
+ * Read the module a specifier names, one hop from `dir`: `./x` is `<dir>/x.ts`,
+ * or `<dir>/x/index.ts` when that is the file that exists. Returns `undefined`
+ * when no candidate exists, so the caller can report it.
  */
 function readOneHopModule(dir: string, specifier: string): string | undefined {
-  for (const candidate of oneHopCandidatePathsOf(dir, specifier)) {
+  for (const candidate of exportTargetPathsOf(dir, specifier)) {
     try {
       return readUtf8(candidate);
     } catch {
@@ -267,7 +324,7 @@ function oneHopModuleSourcesOf(dir: string, source: string): OneHopModuleSource[
   const modules: OneHopModuleSource[] = [];
 
   for (const specifier of reExportSpecifiersOf(source)) {
-    for (const candidate of oneHopCandidatePathsOf(dir, specifier)) {
+    for (const candidate of exportTargetPathsOf(dir, specifier)) {
       try {
         modules.push({ specifier, dir: dirname(candidate), text: readUtf8(candidate) });
         break;
@@ -289,7 +346,7 @@ function oneHopModuleSourcesOf(dir: string, source: string): OneHopModuleSource[
  */
 function vendorModuleSpecifiersOf(module: OneHopModuleSource): string[] {
   return reExportSpecifiersOf(module.text).filter((specifier) =>
-    oneHopCandidatePathsOf(module.dir, specifier).includes(VENDOR_MODULE_PATH)
+    exportTargetPathsOf(module.dir, specifier).includes(VENDOR_MODULE_PATH)
   );
 }
 
@@ -508,6 +565,80 @@ describe("logging façade — no vendor transport (ADR-0999 K1)", () => {
         },
       ])
     ).toEqual(["./transports/composite"]);
+
+    // Control: an aliased nested re-export is the same offence. `@/` names the
+    // web-app `src` root, not the module's own directory, so the alias is
+    // resolved through the mirrored `paths` table.
+    expect(
+      vendorModuleBridgesOf([
+        {
+          specifier: "./probe-bridge",
+          dir: FACADE_DIR,
+          text: 'export * as vendor from "@/server/logging/transports/better-stack";\n',
+        },
+      ])
+    ).toEqual(["./probe-bridge"]);
+
+    // Control: an extensioned nested specifier names `better-stack.ts` too —
+    // `moduleResolution: "Bundler"` maps `./x.js` to `x.ts`, so the trailing
+    // module extension is stripped before the candidate shapes are appended.
+    expect(
+      vendorModuleBridgesOf([
+        {
+          specifier: "./probe-bridge",
+          dir: FACADE_DIR,
+          text: 'export * as vendor from "./transports/better-stack.js";\n',
+        },
+      ])
+    ).toEqual(["./probe-bridge"]);
+
+    // Control: the alias arm also resolves at the barrel level — the one-hop
+    // module reader must reach the real file and report that module's own
+    // directory, which is what a nested specifier is resolved against.
+    expect(
+      oneHopModuleSourcesOf(
+        FACADE_DIR,
+        'export { compositeTransport } from "@/server/logging/transports/composite";\n'
+      ).map((module) => ({ specifier: module.specifier, dir: module.dir }))
+    ).toEqual([
+      {
+        specifier: "@/server/logging/transports/composite",
+        dir: join(FACADE_DIR, "transports"),
+      },
+    ]);
+
+    // The scan must see each shape it excludes, or the near misses pass
+    // vacuously: `../types` and the alias are extracted as paths, the bare
+    // package specifier is not a path this scan reads at all.
+    expect(reExportSpecifiersOf('export * as vendor from "../types";\n')).toEqual(["../types"]);
+    expect(reExportSpecifiersOf('export * as vendor from "@/server/logging/types";\n')).toEqual([
+      "@/server/logging/types",
+    ]);
+
+    // Near misses: an aliased sibling (`types.ts`) is not the vendor module, a
+    // bare package specifier has no candidate path by design (it cannot name a
+    // file inside the logging directory without an alias, and a package entry
+    // would need `node_modules`), and `../types` from `transports/` names the
+    // façade directory's `types.ts` one level up.
+    expect(
+      vendorModuleBridgesOf([
+        {
+          specifier: "./probe-alias-bridge",
+          dir: FACADE_DIR,
+          text: 'export * as vendor from "@/server/logging/types";\n',
+        },
+        {
+          specifier: "./probe-bare-bridge",
+          dir: FACADE_DIR,
+          text: 'export * as vendor from "@scope/pkg";\n',
+        },
+        {
+          specifier: "./transports/composite",
+          dir: join(FACADE_DIR, "transports"),
+          text: 'export * as vendor from "../types";\n',
+        },
+      ])
+    ).toEqual([]);
 
     expect(vendorModuleBridgesOf(modules)).toEqual([]);
   });
