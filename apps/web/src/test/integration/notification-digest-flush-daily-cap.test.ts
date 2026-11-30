@@ -104,6 +104,7 @@ function scriptedTransport(failures: number): ScriptedTransport {
   let calls = 0;
 
   return {
+    verifyWebhook: () => false,
     get outbox(): readonly OutboundMessage[] {
       return outbox;
     },
@@ -130,6 +131,7 @@ function scriptedTransport(failures: number): ScriptedTransport {
 /** A transport that accepts every send (used to seed buckets via the fan-out). */
 function acceptingTransport(): MessageTransport {
   return {
+    verifyWebhook: () => false,
     send(): Promise<TransportReceipt> {
       return Promise.resolve({ providerMessageId: "seed" });
     },

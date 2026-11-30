@@ -1,9 +1,9 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 
 import { after } from "next/server";
 import { z } from "zod";
 
-import { getAppEnv, getNovuRuntimeConfig } from "@/server/config/env";
+import { getAppEnv } from "@/server/config/env";
 import { COLLECTIONS } from "@/server/db/collections";
 import { getDb } from "@/server/db/mongo";
 import { defineRoute } from "@/server/http/define-route";
@@ -13,6 +13,7 @@ import { projectDeliveryReceipt } from "@/server/notifications/receipt-projectio
 import { platformRepo } from "@/server/repos";
 import { systemClock } from "@/server/runtime/clock";
 import { addDays } from "@/server/runtime/time";
+import { getNotificationTransport } from "@/server/services/notification-transport";
 import { getPlatformSettings } from "@/server/settings/platform-settings";
 
 /**
@@ -33,13 +34,11 @@ import { getPlatformSettings } from "@/server/settings/platform-settings";
  *   5. `200 {"status":"received"}` is answered **before** any projection work,
  *      which is registered with `after()`.
  *
- * The signature is **Svix's**, which is what Novu uses: headers `webhook-id`,
- * `webhook-timestamp` and `webhook-signature: v1,<base64>`, over
- * `"<id>.<timestamp>.<rawBody>"`, keyed by the base64-decoded
- * `NOVU_WEBHOOK_SECRET` with its `whsec_` prefix stripped. A header carrying
- * several space-separated `v1,` entries verifies when **any** entry matches
- * (key rotation). A blank or absent secret refuses every receipt — a missing
- * credential is a refusal, never a wildcard.
+ * The signature scheme is not this route's: the `MessageTransport` port owns it
+ * (`verifyWebhook`, ADR-1000 D5), so the route reads the three `webhook-*`
+ * headers, keeps the timestamp pre-check that preserves the published
+ * `stale_signature` body, and asks the port. The port refuses a blank or absent
+ * deployment secret, as the adapter always has.
  *
  * The payload is stored as the parsed JSON and validated by the adapter schema
  * in the projection, so a shape change is recorded as `processResult: "error"`
@@ -60,39 +59,6 @@ const DUPLICATE_IGNORED = { status: "duplicate_ignored" } as const;
 
 /** The `providerWebhookEvents.eventType` a receipt row carries (§18.4). */
 const RECEIPT_EVENT_TYPE = "receipt";
-
-/** The HMAC key Svix derives from a `whsec_`-prefixed secret. */
-function signingKey(secret: string): Buffer {
-  return Buffer.from(secret.replace(/^whsec_/, ""), "base64");
-}
-
-/**
- * Verify one delivery against the Svix signature header.
- *
- * @param input - The secret, the three headers and the raw body bytes.
- * @returns `true` when any `v1,` entry matches the recomputed HMAC.
- */
-function signatureMatches(input: {
-  readonly secret: string;
-  readonly id: string;
-  readonly timestamp: string;
-  readonly rawBody: string;
-  readonly header: string;
-}): boolean {
-  const expected = createHmac("sha256", signingKey(input.secret))
-    .update(`${input.id}.${input.timestamp}.${input.rawBody}`, "utf8")
-    .digest();
-
-  return input.header.split(" ").some((entry) => {
-    const [version, signature] = entry.split(",");
-    if (version !== "v1" || signature === undefined || signature === "") {
-      return false;
-    }
-    const given = Buffer.from(signature, "base64");
-    // Constant-time, and a length mismatch can never be a match.
-    return given.length === expected.length && timingSafeEqual(given, expected);
-  });
-}
 
 /**
  * A short, stable hash of the caller's IP.
@@ -132,13 +98,6 @@ export const POST = defineRoute({
     const timestamp = request.headers.get("webhook-timestamp");
     const signature = request.headers.get("webhook-signature");
 
-    const secret = getNovuRuntimeConfig().webhookSecret;
-    if (secret.trim() === "") {
-      // Fail closed: an unconfigured deployment accepts nothing.
-      warnRejectedSignature(request, "webhook_secret_not_configured");
-      throw appError("invalid_signature");
-    }
-
     if (id === null || timestamp === null || signature === null) {
       warnRejectedSignature(request, "missing_signature_headers");
       throw appError("invalid_signature");
@@ -154,7 +113,14 @@ export const POST = defineRoute({
       throw appError("stale_signature");
     }
 
-    if (!signatureMatches({ secret, id, timestamp, rawBody, header: signature })) {
+    // The port owns the vendor scheme and its blank-secret refusal (ADR-1000
+    // D5); the route only reads the header names and hands them over.
+    const verified = getNotificationTransport().verifyWebhook(rawBody, {
+      "webhook-id": id,
+      "webhook-timestamp": timestamp,
+      "webhook-signature": signature,
+    });
+    if (!verified) {
       warnRejectedSignature(request, "signature_mismatch");
       throw appError("invalid_signature");
     }

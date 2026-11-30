@@ -1344,6 +1344,7 @@ describe("F2 — the invitation surface never logs a token-bearing value", () =>
     await addEventMember(workspace, eventId, workspace.organizer, "organizer");
     const inviteeEmail = "buck@example.com";
     const failingTransport: MessageTransport = {
+      verifyWebhook: () => false,
       send: () => Promise.reject(new Error("smtp unavailable")),
     };
     const transportModule = await import("@/server/services/notification-transport");

@@ -153,6 +153,7 @@ function recordingAcceptingTransport(): ScriptedTransport {
   let calls = 0;
 
   return {
+    verifyWebhook: () => false,
     get outbox(): readonly OutboundMessage[] {
       return outbox;
     },
@@ -177,6 +178,7 @@ function delayingRetryableTransport(): ScriptedTransport {
   let calls = 0;
 
   return {
+    verifyWebhook: () => false,
     get outbox(): readonly OutboundMessage[] {
       return outbox;
     },
@@ -201,6 +203,7 @@ function nonRetryableTransport(): ScriptedTransport {
   let calls = 0;
 
   return {
+    verifyWebhook: () => false,
     get outbox(): readonly OutboundMessage[] {
       return outbox;
     },
@@ -223,6 +226,7 @@ function nonRetryableTransport(): ScriptedTransport {
 /** A transport that accepts every send (used to seed the bucket via the fan-out). */
 function acceptingTransport(): MessageTransport {
   return {
+    verifyWebhook: () => false,
     send(): Promise<TransportReceipt> {
       return Promise.resolve({ providerMessageId: "seed" });
     },
