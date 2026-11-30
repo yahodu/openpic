@@ -1,3 +1,9 @@
+## [1.90.1](https://github.com/yahodu/openpic-webapp/compare/v1.90.0...v1.90.1) (2026-11-30)
+
+### Bug Fixes
+
+- **ci:** OP-142 accept the documented marker set with an optional U+FE0F ([#1000](https://github.com/yahodu/openpic-webapp/issues/1000)) ([1b7f7a4](https://github.com/yahodu/openpic-webapp/commit/1b7f7a4008b71c3f8c4b77b524aec2c3c4f503a7)), closes [#995](https://github.com/yahodu/openpic-webapp/issues/995) [#997](https://github.com/yahodu/openpic-webapp/issues/997)
+
 ## [1.90.0](https://github.com/yahodu/openpic-webapp/compare/v1.89.1...v1.90.0) (2026-11-25)
 
 ### Features
