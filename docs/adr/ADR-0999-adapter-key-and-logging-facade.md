@@ -361,3 +361,18 @@ trunk, so each count holds at both.
 - **The verdict.** `approved with findings`. Every requirement of the review card passed; the two
   holes are pin-coverage gaps for `t_4eba3111`, which was in flight at this writing and moves the
   focused count when it lands.
+
+### The import-shaped bridge pin, as landed
+
+The import-shaped gap the extended pin left open was closed by TEST card `t_4eba3111`, which landed
+as PR [#1021](https://github.com/yahodu/openpic-webapp/pull/1021), squash `b493febc`, head `48dce794`,
+under the title `test(logging): OP-142 pin the import-shaped one-hop bridge`. Every figure below is the
+reviewer's own re-measure at `origin/main` `38a1499b`, where the spec blob reads `sha256 ebc2cf7c…`.
+
+- **The landing.** PR [#1021](https://github.com/yahodu/openpic-webapp/pull/1021), squash `b493febc`, head `48dce794`: one path, `apps/web/src/server/logging/facade-exports.test.ts`, at `+229/−56` (measured with `gh pr view 1021 --json files` and confirmed by `git show --stat b493febc`), tests only, no production code, no `eslint.config.mjs`, and no ADR number.
+- **The pin now reports per case.** The spec reads `22 passed (22)` across 18 `it(` cases at `38a1499b`, up from `7 passed (7)` across seven at `3d931b78`. The direction-7 arms and their controls, which were assertions inside one case, are now eight cases of their own, and direction 8 adds three, so a broken arm is named by its own `it(` — the finding that motivated the split.
+- **Direction 8 pins the import-shaped bridge.** A one-hop module that runs `import * as vendorModule from "./transports/better-stack"` and then `export { vendorModule as vendor }` names no factory and no export specifier, so directions 6 and 7 both read it as clean while the barrel carries `vendor.betterStackTransport`. The new rule is the resolved path of an imported module, reported as the bridge's own specifier, for every import clause; a type-only or side-effect import of the vendor module is reported too, fail closed as direction 7 does for `export type`.
+- **Hole (a) closed, measured.** The import-shaped probe — `probe-bridge.ts` holding that import pair, plus `export { vendor } from "./probe-bridge"` in `index.ts` — reads `1 failed | 21 passed (22)` at `38a1499b`, with `AssertionError: expected [ './probe-bridge' ] to deeply equal []`. The same probe read `7 passed (7)` at `3d931b78`. The probe leaves nothing behind: `index.ts` returns to `sha256 b5069a60…`, `git status --porcelain` prints nothing, and the spec reads `22 passed (22)` again.
+- **Hole (b) is documented scope, not a debt.** The two-hop probe — the barrel over `./probe-bridge`, which re-exports `./transports/probe-mid`, which re-exports `./transports/better-stack` — still reads `22 passed (22)`. The spec's own docblock (`apps/web/src/server/logging/facade-exports.test.ts`, the paragraph on the one-hop bound) records the residual and the reason: an unbounded walk over re-exports can cycle, and a bounded two-hop walk is a wider contract than ADR-0999 K1 asks for, so widening it needs an explicit depth bound and its own card. This is the documented scope of directions 6, 7 and 8, not a hole still owed.
+- **The gates at the measurement trunk.** At `38a1499b` the focused spec reads `22 passed (22)`, the `adr` guard filter reads `10 passed (10)` files and `396 passed (396)`, and `prettier --check` is clean on this record.
+- **The verdict.** `approved with findings`.
