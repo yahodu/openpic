@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -15,7 +15,7 @@ import * as logging from "@/server/logging";
  * second, unselected way to build a transport. It bypasses `LOG_TRANSPORTS`,
  * which is the one seam a log-shipping swap is priced at (ADR-0998 **D6**).
  *
- * Six directions are pinned:
+ * Seven directions are pinned:
  *   1. the runtime namespace does not carry `betterStackTransport`;
  *   2. no *export statement* in `index.ts` names `betterStackTransport` or
  *      `BetterStackTransportOptions`;
@@ -36,15 +36,29 @@ import * as logging from "@/server/logging";
  *   6. no module the barrel re-exports one hop away (`export … from "./…"`)
  *      mentions the vendor factory: directions 1, 2, 4 and 5 are text-scoped to
  *      `index.ts`, so `export { buildVendorTransport } from "./probe-bridge"`
- *      over a sibling that re-exports the factory passes every one of them.
+ *      over a sibling that re-exports the factory passes every one of them;
+ *   7. no such one-hop module re-exports the vendor *module* by path:
+ *      `export * as vendor from "./transports/better-stack"` carries no factory
+ *      literal, so direction 6 reads it as clean while `vendor.betterStackTransport`
+ *      is back on the barrel. The rule is the resolved path — a *relative* nested
+ *      specifier that resolves to the vendor transport module is an offence on its
+ *      own — and it is reported as the offending module specifier, never as file
+ *      text. Like direction 6, the scan reads relative specifiers only, so an
+ *      aliased (`@/server/logging/transports/better-stack`) or extensioned
+ *      (`…/better-stack.js`) nested specifier is outside both; both readings are
+ *      recorded as residual holes, not pinned here.
  *
- * Direction 6 stops at one hop and at the factory name. It stays blind to a
- * type-only bridge (`export type { VendorOptions } from "./probe-bridge"`, the
- * bridge re-aliasing the vendor options type) on purpose: a type cannot build a
- * transport. The factory name is also the determinate rule for a module's
- * *contents*, because `types.ts` itself declares `BetterStackTransportOptions`.
+ * Directions 6 and 7 stop at one hop and at the factory name / module path. They
+ * stay blind to the type-only *name* bridge at the barrel (`export type {
+ * VendorOptions } from "./probe-bridge"`, the bridge re-aliasing the vendor
+ * options type) on purpose: a type cannot build a transport. Direction 7 is
+ * path-based and does not special-case `export type`, so a one-hop module that
+ * re-exports the vendor module by path under a type-only clause is reported
+ * (fail closed; `types.ts` is the declared home of that options type). The
+ * factory name is also the determinate rule for a module's *contents*, because
+ * `types.ts` itself declares `BetterStackTransportOptions`.
  *
- * Directions 2, 4, 5 and 6 read text, not types: TypeScript cannot assert the
+ * Directions 2, 4, 5, 6 and 7 read text, not types: TypeScript cannot assert the
  * absence of an export (`@ts-expect-error` passes in both states of the world,
  * and the repository uses none under `apps/web/src/test/**`). The scans are
  * scoped to statements on purpose — `index.ts` imports the vendor factory and
@@ -60,6 +74,9 @@ const VENDOR_FACTORY = "betterStackTransport";
 
 /** Directory of this spec — the façade's own directory, one hop's origin. */
 const FACADE_DIR = fileURLToPath(new URL(".", import.meta.url));
+
+/** The vendor transport module, by path — the one module a hop must not name. */
+const VENDOR_MODULE_PATH = join(FACADE_DIR, "transports", "better-stack.ts");
 
 /** Read a UTF-8 file. This spec's single `readFileSync` call site. */
 function readUtf8(path: string): string {
@@ -181,12 +198,20 @@ function reExportSpecifiersOf(source: string): string[] {
 }
 
 /**
+ * The file paths a relative specifier can name, one hop from `dir`: `./x` is
+ * `<dir>/x.ts`, or `<dir>/x/index.ts`. Order matters — the file shape wins.
+ */
+function oneHopCandidatePathsOf(dir: string, specifier: string): string[] {
+  return [join(dir, `${specifier}.ts`), join(dir, specifier, "index.ts")];
+}
+
+/**
  * Read the module a relative specifier names, one hop from `dir`: `./x` is
  * `<dir>/x.ts`, or `<dir>/x/index.ts` when that is the file that exists.
  * Returns `undefined` when neither exists, so the caller can report it.
  */
 function readOneHopModule(dir: string, specifier: string): string | undefined {
-  for (const candidate of [join(dir, `${specifier}.ts`), join(dir, specifier, "index.ts")]) {
+  for (const candidate of oneHopCandidatePathsOf(dir, specifier)) {
     try {
       return readUtf8(candidate);
     } catch {
@@ -219,6 +244,65 @@ function oneHopReExportSourcesOf(
   }
 
   return sources;
+}
+
+/**
+ * A module the barrel re-exports, resolved to the directory that module lives in.
+ */
+interface OneHopModuleSource {
+  specifier: string;
+  dir: string;
+  text: string;
+}
+
+/**
+ * Return every re-exported module of `source`, one hop from `dir`, with the
+ * directory that module itself lives in.
+ *
+ * That directory is what a *nested* specifier is resolved against:
+ * `./better-stack` inside `transports/composite.ts` names
+ * `transports/better-stack.ts`, not the file beside the façade.
+ */
+function oneHopModuleSourcesOf(dir: string, source: string): OneHopModuleSource[] {
+  const modules: OneHopModuleSource[] = [];
+
+  for (const specifier of reExportSpecifiersOf(source)) {
+    for (const candidate of oneHopCandidatePathsOf(dir, specifier)) {
+      try {
+        modules.push({ specifier, dir: dirname(candidate), text: readUtf8(candidate) });
+        break;
+      } catch {
+        // Not this shape; try the next candidate.
+      }
+    }
+  }
+
+  return modules;
+}
+
+/**
+ * The nested specifiers of `module` that resolve to the vendor transport module.
+ *
+ * A resolved path is the offence, not a name: `export * as vendor from
+ * "./transports/better-stack"` re-exports the vendor module without ever
+ * mentioning the factory, so the module's text cannot be the rule.
+ */
+function vendorModuleSpecifiersOf(module: OneHopModuleSource): string[] {
+  return reExportSpecifiersOf(module.text).filter((specifier) =>
+    oneHopCandidatePathsOf(module.dir, specifier).includes(VENDOR_MODULE_PATH)
+  );
+}
+
+/**
+ * Return the specifiers of the one-hop modules that re-export the vendor module.
+ *
+ * A module is reported by its own specifier, never by its text: the failure
+ * names the bridge the barrel gained, not a line inside it.
+ */
+function vendorModuleBridgesOf(modules: OneHopModuleSource[]): string[] {
+  return modules
+    .filter((module) => vendorModuleSpecifiersOf(module).length > 0)
+    .map((module) => module.specifier);
 }
 
 /**
@@ -373,5 +457,58 @@ describe("logging façade — no vendor transport (ADR-0999 K1)", () => {
     const offending = resolved.filter((entry) => entry.text.includes(VENDOR_FACTORY));
 
     expect(offending.map((entry) => entry.specifier)).toEqual([]);
+  });
+
+  it("cannot reach the vendor module through a re-export inside a one-hop module", () => {
+    // Direction 6 reads each one-hop module for the factory *name*. A module
+    // that re-exports the vendor *module* — `export * as vendor from
+    // "./transports/better-stack"` — carries no such name, so the rule here is
+    // the resolved path: a nested specifier naming the vendor transport module
+    // is an offence on its own.
+    const specifiers = reExportSpecifiersOf(FACADE_SOURCE);
+    const modules = oneHopModuleSourcesOf(FACADE_DIR, FACADE_SOURCE);
+
+    // A scan that finds nothing proves nothing: every re-exported module must
+    // resolve to a file whose text was read, and every one of those texts must
+    // carry the export statements this scan reads. None of today's four
+    // one-hop modules re-exports anything, so the nested scan itself is proven
+    // by the synthetic controls below, not by live data.
+    expect(specifiers.length).toBeGreaterThan(0);
+    expect(modules.map((module) => module.specifier)).toEqual(specifiers);
+    expect(modules.map((module) => exportStatementsOf(module.text).length > 0)).toEqual(
+      modules.map(() => true)
+    );
+
+    // Control: the same predicate over the synthetic pair the hole was measured
+    // with must report exactly one offending specifier. A two-level resolver
+    // that reads nothing, or resolves nested specifiers against the façade
+    // directory, would pass the real scan below silently.
+    const bridge = 'export * as vendor from "./transports/better-stack";\n';
+    expect(reExportSpecifiersOf(bridge)).toEqual(["./transports/better-stack"]);
+    expect(
+      vendorModuleBridgesOf([
+        { specifier: "./probe-bridge", dir: FACADE_DIR, text: bridge },
+        {
+          specifier: "./transports/composite",
+          dir: join(FACADE_DIR, "transports"),
+          text: 'export { compositeTransport } from "./composite";\n',
+        },
+      ])
+    ).toEqual(["./probe-bridge"]);
+
+    // Control: a nested specifier resolves against the module's own directory,
+    // so `./better-stack` inside `transports/composite.ts` names the vendor
+    // module too — the near miss above stays clean, this one must not.
+    expect(
+      vendorModuleBridgesOf([
+        {
+          specifier: "./transports/composite",
+          dir: join(FACADE_DIR, "transports"),
+          text: 'export * as vendor from "./better-stack";\n',
+        },
+      ])
+    ).toEqual(["./transports/composite"]);
+
+    expect(vendorModuleBridgesOf(modules)).toEqual([]);
   });
 });
