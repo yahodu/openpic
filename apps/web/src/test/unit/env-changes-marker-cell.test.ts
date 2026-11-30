@@ -43,10 +43,10 @@ import { describe, expect, it } from "vitest";
  * negative cases are part of the contract, not decoration.
  *
  * **The predicate under test is the workflow's own.** The spec reads
- * `pr_checks.yml`, extracts the single-quoted argument of its `-qP` invocation
- * and evaluates *that* string, so the GREEN fix — one character class, e.g.
- * `[➕❌✏]️?` — turns this file green without editing it, and any later drift of
- * the pattern reddens it again.
+ * `pr_checks.yml`, extracts the single-quoted argument of the `-qP` invocation
+ * inside the `env-changes` job block and evaluates *that* string, so the GREEN fix
+ * — one character class, e.g. `[➕❌✏]️?` — turns this file green without editing
+ * it, and any later drift of the pattern reddens it again.
  *
  * **Engine equivalence (measured).** `grep -P` and an ECMAScript `RegExp` are
  * different engines, so the translation was measured rather than assumed: on 11
@@ -107,14 +107,36 @@ function readWorkflowSource(): string {
 }
 
 /**
+ * Extract the `env-changes` job's own source, from its key to the next job key.
+ *
+ * The predicate is searched inside this slice only, so a `-qP` that a later
+ * lane adds to another job cannot be mistaken for this contract.
+ *
+ * @param source - The workflow's raw YAML.
+ * @returns The job's source text.
+ * @throws If the workflow no longer carries an `env-changes` job.
+ */
+function envChangesJobSource(source: string): string {
+  const header = /^ {2}env-changes:[ \t]*$/mu.exec(source);
+  if (header === null) {
+    throw new Error(
+      "`.github/workflows/pr_checks.yml` must keep the `env-changes` job; its `env-changes` key was not found."
+    );
+  }
+  const body = source.slice(header.index + header[0].length);
+  const nextJob = /^ {2}[a-z0-9_-]+:[ \t]*$/mu.exec(body);
+  return nextJob === null ? body : body.slice(0, nextJob.index);
+}
+
+/**
  * Extract the PCRE pattern the `env-changes` job evaluates against the PR body.
  *
  * @returns The pattern exactly as the YAML single-quoted it.
- * @throws If the workflow no longer carries a `-qP '<pattern>'` invocation — this
+ * @throws If the job no longer carries a `-qP '<pattern>'` invocation — this
  *   spec asserts on the job's own pattern, so the job must keep one.
  */
 function envMarkerPattern(): string {
-  const pattern = PCRE_ARGUMENT.exec(readWorkflowSource())?.[1];
+  const pattern = PCRE_ARGUMENT.exec(envChangesJobSource(readWorkflowSource()))?.[1];
   if (pattern === undefined) {
     throw new Error(
       "`.github/workflows/pr_checks.yml` must keep the `env-changes` job's `-qP '<pattern>'` predicate; no single-quoted argument was found."

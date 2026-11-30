@@ -46,9 +46,10 @@ sentence about the markers must not satisfy the predicate. The guard exists to c
 env change; a predicate that accepts any cell would pass a PR with an empty table.
 
 **P3 — the spec evaluates the workflow's own pattern.** `apps/web/src/test/unit/env-changes-marker-cell.test.ts`
-reads `pr_checks.yml`, extracts the single-quoted argument of its `-qP` invocation and applies that
-string to fixture PR bodies. So the GREEN fix edits the workflow only, the spec turns green without
-being touched, and any later drift of the pattern reddens the spec again.
+reads `pr_checks.yml`, extracts the single-quoted argument of the `-qP` invocation **inside the
+`env-changes` job block** (so a `-qP` added to another job cannot be mistaken for this contract)
+and applies that string to fixture PR bodies. So the GREEN fix edits the workflow only, the spec
+turns green without being touched, and any later drift of the pattern reddens the spec again.
 
 **P4 — the evaluation engine is chosen by measurement, not by assumption.** `grep -P` and an
 ECMAScript `RegExp` are different engines, so the translation was measured before it was relied on:
