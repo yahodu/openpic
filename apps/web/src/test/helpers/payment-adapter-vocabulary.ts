@@ -195,6 +195,112 @@ export function scanSources(
   return violations.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
 }
 
+/** A `/` directly after one of these characters starts a regex literal, not a division. */
+const REGEX_PRECEDING_PUNCTUATION = "(,=:[!&|?{};+-*%~^<>";
+
+/** A `/` directly after one of these keywords starts a regex literal, not a division. */
+const REGEX_PRECEDING_KEYWORDS = new Set([
+  "return",
+  "typeof",
+  "case",
+  "do",
+  "else",
+  "in",
+  "of",
+  "instanceof",
+  "new",
+  "delete",
+  "void",
+  "yield",
+  "await",
+]);
+
+/**
+ * Whether the `/` at `index` opens a regex literal rather than a division,
+ * decided by the previous significant character: a value (identifier, digit,
+ * `)`, `]`) can only be divided, everything else can start an expression.
+ *
+ * shortcut: a regex written directly after `)` or `]` reads as a division; no
+ * scanned file writes a regex statement there, upgrade if one appears.
+ */
+const startsRegexLiteral = (source: string, index: number): boolean => {
+  let previous = index - 1;
+  while (previous >= 0 && /\s/.test(source.charAt(previous))) {
+    previous -= 1;
+  }
+  if (previous < 0) {
+    return true;
+  }
+  if (REGEX_PRECEDING_PUNCTUATION.includes(source.charAt(previous))) {
+    return true;
+  }
+  if (!/[\w$]/.test(source.charAt(previous))) {
+    return false;
+  }
+
+  let start = previous;
+  while (start > 0 && /[\w$]/.test(source.charAt(start - 1))) {
+    start -= 1;
+  }
+  return REGEX_PRECEDING_KEYWORDS.has(source.slice(start, previous + 1));
+};
+
+/**
+ * Index just past the quoted literal that opens at `start`, or at the newline
+ * that ends an unterminated one (a backtick may span lines, `"` and `'` may
+ * not). A backslash escapes the next character. A template's `${…}` is copied
+ * verbatim, so a comment inside an interpolation is not stripped.
+ */
+const quotedLiteralEnd = (source: string, start: number): number => {
+  const quote = source.charAt(start);
+  const spansLines = quote === "`";
+  let index = start + 1;
+
+  while (index < source.length) {
+    const char = source.charAt(index);
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (char === quote) {
+      return index + 1;
+    }
+    if (char === "\n" && !spansLines) {
+      return index;
+    }
+    index += 1;
+  }
+
+  return index;
+};
+
+/** Index just past the regex literal that opens at `start`, tracking `[…]` classes. */
+const regexLiteralEnd = (source: string, start: number): number => {
+  let index = start + 1;
+  let inClass = false;
+
+  while (index < source.length) {
+    const char = source.charAt(index);
+    if (char === "\\") {
+      index += 2;
+      continue;
+    }
+    if (char === "\n") {
+      return index;
+    }
+    if (char === "[") {
+      inClass = true;
+    } else if (char === "]") {
+      inClass = false;
+    } else if (char === "/" && !inClass) {
+      return index + 1;
+    }
+    index += 1;
+  }
+
+  return index;
+};
+
 /**
  * `source` with every comment blanked out, newlines and line structure kept.
  *
@@ -203,6 +309,12 @@ export function scanSources(
  * numbers. Line comments and block comments are both stripped, which is what
  * makes a docblock that quotes the adapter key invisible to
  * {@link VENDOR_LITERAL_PATTERN}.
+ *
+ * A `/` is only a comment opener outside a literal: string, template and regex
+ * literals are copied through verbatim, so `"/*"` or `/[/*]/` in a scanned file
+ * cannot blank the rest of it. A literal ends at its unescaped closing quote,
+ * and an unterminated one ends at the newline, so a stray quote cannot swallow
+ * the file either.
  *
  * One heuristic, because a regular expression cannot tokenize: a `//` immediately
  * after a `:` is the one inside a URL scheme (`https://`), not the start of a
@@ -238,6 +350,20 @@ const stripComments = (source: string): string => {
         stripped += " ";
         index += 1;
       }
+      continue;
+    }
+
+    if (char === '"' || char === "'" || char === "`") {
+      const end = quotedLiteralEnd(source, index);
+      stripped += source.slice(index, end);
+      index = end;
+      continue;
+    }
+
+    if (char === "/" && startsRegexLiteral(source, index)) {
+      const end = regexLiteralEnd(source, index);
+      stripped += source.slice(index, end);
+      index = end;
       continue;
     }
 
