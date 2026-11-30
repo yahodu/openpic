@@ -143,8 +143,9 @@ files, no production change:
 ```text
 focused  apps/web/src/server/config/provider-selector-correspondence.test.ts
          + apps/web/src/instrumentation.test.ts        ->  5 failed | 45 passed (50)
-whole    vitest run --project unit                     ->  6 failed | 3655 passed | 3 skipped (3664) / 204 files
+whole    vitest run --project unit                     ->  5 failed | 3656 passed | 3 skipped (3664) / 204 files
 pre-pin  vitest run --project unit (pins absent)       ->  3619 passed | 3 skipped (3622) / 203 files
+adr      vitest run --project unit apps/web/src/test/unit/adr ->  396 passed (396) / 10 files
 ```
 
 The five failures are the pins, and each names its defect:
@@ -159,11 +160,13 @@ The five failures are the pins, and each names its defect:
                                                             promise resolved "undefined" instead of rejecting
 ```
 
-The sixth whole-suite failure is not a pin: `adr-source-references.test.ts`
-reports `apps/web/src/test/helpers/provider-specs.ts` as citing a record that does
-not exist yet (`dangling-reference`, `0998`). It clears when this PR's trunk
-carries ADR-0998, which is the branch it is cut from — the same datum ADR-0997
-recorded for its own record.
+A sixth failure is recorded because it is the datum that proves this record has
+to land with the pins: with the specs and the helper in place and **this record
+absent**, the whole `unit` project reported `6 failed | 3655 passed | 3 skipped
+(3664)` / 204 files, the sixth being `adr-source-references.test.ts` reporting
+`apps/web/src/test/helpers/provider-specs.ts` as citing a record that did not
+exist (`dangling-reference`, `0998`). It clears with this record on the same
+branch — the same datum ADR-0997 recorded for its own record.
 
 **One discriminating probe**, on the tracked `env.ts` (mutate, focused spec,
 restore): the queue arm's reported name changed from `UPSTASH_REDIS_REST_TOKEN`
@@ -209,20 +212,22 @@ selectors` before any case runs.
 
 The four-surface sweep at this cut:
 
-1. the trunk (`origin/main`) carries `docs/adr` up to `ADR-0999`, the landing
-   record of the OP-142 delivery that carries ADR-0998;
-2. `git rev-list --objects --all -- docs/adr` ends at `ADR-0999`, so no ref holds
-   `1000`;
-3. the `docs/adr` trees under `.worktrees/*` are this card's (no record yet) and
-   the `env-provider-decoupling` worktree, which holds `ADR-0998` and no `1000`;
-4. no open PR head other than this card's holds `1000`, and no non-`done` card
-   body names it.
+1. the trunk (`origin/main` `5924da3a`) carries `docs/adr` up to `ADR-0998` (the
+   OP-142 landing), and `ADR-0999` is reserved by the running `LAND+RECORD` card
+   `t_cad43d84`, whose `Consumes:` field names it before its record exists;
+2. `git rev-list --objects --all -- docs/adr` ends at `ADR-0998`, so no ref holds
+   `0999` or `1000`;
+3. the `docs/adr` trees under `.worktrees/*` are this card's (this record is the
+   only `10xx`) and `env-provider-decoupling` (which holds `ADR-0998`);
+4. the only open PR head other than this card's is `t_cad43d84`'s, which holds no
+   `10xx`.
 
-The count starts at the allocator's high-water mark, so `1000` is the next free
-number above the trunk under [ADR-0300](ADR-0300-adr-number-range-allocation-policy.md)
-§3, and no number is reissued. The four pool-mirror cells (`board-wide / process`,
-`OP-129 attendee identity lane`, `OP-136 jobs lane`, `unallocated (future lanes)`)
-read `1000`; the higher of `1000` and `1001` is `1001`, so each advances to
+So the highest in-flight reservation is `0999` and this record draws **`1000`**,
+the next free number above it under
+[ADR-0300](ADR-0300-adr-number-range-allocation-policy.md) §3, and no number is
+reissued. The four pool-mirror cells (`board-wide / process`, `OP-129 attendee
+identity lane`, `OP-136 jobs lane`, `unallocated (future lanes)`) read `0999` at
+this cut; the higher of `0999` and `1000 + 1` is `1001`, so each advances to
 `1001` and none is lowered. Hotspot: `docs/adr/README.md` (this record's ledger
 row and the four cells) — merge as a union keeping the highest value in every
 cell. The number is re-swept against every open PR head immediately before the
