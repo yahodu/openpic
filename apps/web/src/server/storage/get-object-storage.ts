@@ -28,6 +28,17 @@ import type { ObjectStorage } from "@/server/storage/object-storage";
 let cachedMemoryStorage: ObjectStorage | undefined;
 
 /**
+ * The memoized S3-compatible store.
+ *
+ * Memoized for the same reason the memory adapter is, and one more:
+ * `createR2ObjectStorage()` constructs an `S3Client` with its own connection
+ * pool, so building one per call costs a fresh pool on every request. The
+ * selection is resolved once because `getConfig()` already reads the environment
+ * exactly once per process (ADR-0998).
+ */
+let cachedS3Storage: ObjectStorage | undefined;
+
+/**
  * Resolve the configured object-storage adapter.
  *
  * @returns The `ObjectStorage` selected by `STORAGE_PROVIDER`.
@@ -44,10 +55,14 @@ export function getObjectStorage(): ObjectStorage {
   }
 
   if (config.storage.provider === "s3") {
-    const r2 = getStorageRuntimeConfig().r2;
-    if (r2 !== null) {
-      return createR2ObjectStorage(r2);
+    if (cachedS3Storage === undefined) {
+      const r2 = getStorageRuntimeConfig().r2;
+      if (r2 === null) {
+        throw new ConfigError(["STORAGE_PROVIDER"]);
+      }
+      cachedS3Storage = createR2ObjectStorage(r2);
     }
+    return cachedS3Storage;
   }
 
   throw new ConfigError(["STORAGE_PROVIDER"]);
