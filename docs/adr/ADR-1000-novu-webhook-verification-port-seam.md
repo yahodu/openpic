@@ -316,12 +316,13 @@ handoff.
 | `adr-*` guards                              | `396 passed (396)`                                                                     |
 | the transport-double ripple                 | 24 `verifyWebhook: () => false` lines over 14 spec files, `24 additions / 0 deletions` |
 
-A repeat of the whole-`unit` run on the same tree, while another lane's
-`integration` project was also running, reds exactly one case:
-`dependency-licenses.test.ts`'s full-tree `pnpm licenses list` exceeds its 5 s
-per-test timeout, and the file alone reads `55 passed (55)` in 4.8 s. That is a
-load artefact of a slow tool-spawning case, not a defect of this landing; it is
-noted so a future red on that file is not mistaken for one.
+A repeat of the whole-`unit` run, started while another lane's project was also
+running, reddened three cases across two files — slow whole-tree cases, a
+`scanServerTree()` scan among them, which are load-sensitive. The immediate quiet
+re-run (on the trunk, which had gained one file since the reviewed tree) reads
+`207 passed (207)`, `3668 passed | 3 skipped (3671)`, exit 0. Load artefacts of
+slow whole-tree cases, not defects of this landing; noted so a future red on
+those files is not mistaken for one.
 
 ### Two corrections the record owed
 
