@@ -16,8 +16,11 @@ import type {
   RequestLoggerOptions,
 } from "./types";
 
+/**
+ * The façade re-exports no vendor transport, so `LOG_TRANSPORTS` stays the only
+ * transport selection (ADR-0999 K1).
+ */
 export type {
-  BetterStackTransportOptions,
   CompositeTransport,
   CompositeTransportOptions,
   LogEntry,
@@ -31,7 +34,6 @@ export type {
   SerializedError,
   StdoutJsonTransportOptions,
 } from "./types";
-export { betterStackTransport } from "./transports/better-stack";
 export { compositeTransport } from "./transports/composite";
 export { memoryTransport } from "./transports/memory";
 export { stdoutJsonTransport } from "./transports/stdout-json";

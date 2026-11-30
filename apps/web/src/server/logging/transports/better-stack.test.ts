@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import { z } from "zod";
 
 import { makeLogEntry } from "../../../test/helpers/log-assertions";
-import { betterStackTransport, type LogLevel } from "../index";
+import { betterStackTransport } from "./better-stack";
+import type { LogLevel } from "../types";
 
 /**
  * Contract under test — `betterStackTransport`, the Better Stack adapter.
