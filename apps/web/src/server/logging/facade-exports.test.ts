@@ -71,9 +71,20 @@ import * as logging from "@/server/logging";
  *      import("./transports/better-stack")` is not an import statement, so
  *      direction 8's static reader cannot see it, and the barrel carries
  *      `vendor.betterStackTransport` while 1–8 stay green. The rule is the same
- *      resolved path, read from the expression's own specifier, so the
+ *      resolved path, read from the expression's own argument, so the
  *      relative, alias and extensioned arms are shared with direction 8, and a
- *      nested specifier resolves against the module's own directory;
+ *      nested specifier resolves against the module's own directory. Exactly
+ *      three argument spellings are read, because all three name the file
+ *      statically: a plain string literal as the only argument
+ *      (`import("./x")`); a no-substitution template literal
+ *      (`import(`./x`)`); and a plain string literal first argument followed by
+ *      a second one (`import("./x", { with: { type: "json" } })`, the
+ *      import-attributes form). Every other argument stays unread on purpose: a
+ *      template literal with a substitution is computed at run time, so the
+ *      specifier it names is not a literal this text scan can resolve
+ *      (`import(`./${name}`)` is silent), and a template literal carrying an
+ *      escape sequence is silent too, its text being a source spelling rather
+ *      than a path;
  *
  * Directions 6, 7, 8 and 9 stop at one hop and at the factory name / module path.
  * They stay blind to the type-only *name* bridge at the barrel (`export type {
@@ -84,6 +95,15 @@ import * as logging from "@/server/logging";
  * (fail closed; `types.ts` is the declared home of that options type). The
  * factory name is also the determinate rule for a module's *contents*, because
  * `types.ts` itself declares `BetterStackTransportOptions`.
+ *
+ * Direction 9 reads text, so a plain string literal that only *mentions* the
+ * call is an offence too: a module carrying `const note = 'see
+ * import("./transports/better-stack") for details'` is reported, although it
+ * loads nothing. That false positive is measured and kept (fail closed): telling
+ * a mention from a call needs a parser, and a false report reds the spec for a
+ * human to look at, while a missed bridge ships the factory. A mention inside a
+ * comment is silent, because every text reader here drops comments first; any
+ * other mention is reported, because the scan reads text, not syntax.
  *
  * The one-hop bound is a recorded residual, not a claim of completeness. A
  * two-hop chain — the barrel re-exports `./probe-bridge`, which re-exports
@@ -481,18 +501,28 @@ function vendorModuleImportBridgesOf(modules: OneHopModuleSource[]): string[] {
  * module it sits: `await import("./x")`, `import("./x").then(…)` and a call
  * inside a function body all read the same way.
  *
+ * Three argument spellings are read — the ones whose first argument is a
+ * literal path: a plain string literal as the only argument, a no-substitution
+ * template literal, and a plain string literal followed by a second argument
+ * (import attributes). Each alternative stops at its closing quote or backtick
+ * and is followed by the `,` or `)` that ends the first argument, so a template
+ * literal with a substitution (`import(`./${name}`)`) or an escape sequence
+ * has no alternative to match and stays silent: its specifier is computed at run
+ * time, or is a source spelling rather than a path.
+ *
  * `importSpecifiersOf` reads top-level *static* `import` statements only, so
  * the expression form — the one piece of syntax that loads a module without a
  * statement — is invisible to direction 8.
  */
-const DYNAMIC_IMPORT_SPECIFIER = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
+const DYNAMIC_IMPORT_SPECIFIER =
+  /\bimport\s*\(\s*(?:"([^"\n]+)"|'([^'\n]+)'|`([^`$\\\n]+)`)\s*(?=[,)])/g;
 
 /** The module specifier of every `import(…)` expression in `source`. */
 function dynamicImportSpecifiersOf(source: string): string[] {
   const specifiers: string[] = [];
 
   for (const match of withoutComments(source).matchAll(DYNAMIC_IMPORT_SPECIFIER)) {
-    const specifier = match[1];
+    const specifier = match[1] ?? match[2] ?? match[3];
 
     if (specifier !== undefined) {
       specifiers.push(specifier);
@@ -896,7 +926,7 @@ describe("logging façade — no vendor transport (ADR-0999 K1)", () => {
     // to resolve to a file whose text was read. No one-hop module uses an
     // `import(…)` expression today, so this case cannot tell a working reader
     // from a dead one — the per-shape controls below are that proof, and they
-    // are why a reader that returns nothing reds seven named cases.
+    // are why a reader that returns nothing reds every one of them.
     expect(specifiers.length).toBeGreaterThan(0);
     expect(modules.map((module) => module.specifier)).toEqual(specifiers);
 
@@ -940,6 +970,77 @@ describe("logging façade — no vendor transport (ADR-0999 K1)", () => {
         { specifier: "./probe-bridge", dir: FACADE_DIR, text: bridge },
       ])
     ).toEqual(["./probe-bridge"]);
+  });
+
+  it("reports a dynamic-import bridge spelled as a no-substitution template literal", () => {
+    // `import(`./x`)` has no substitution: the whole specifier is still a
+    // literal, so the file it names is known before run time and the bridge is
+    // as real as the plain string spelling above.
+    const bridge = "export const vendor = await import(`./transports/better-stack`);\n";
+
+    expect(dynamicImportSpecifiersOf(bridge)).toEqual(["./transports/better-stack"]);
+    expect(
+      vendorModuleDynamicImportBridgesOf([
+        { specifier: "./probe-bridge", dir: FACADE_DIR, text: bridge },
+      ])
+    ).toEqual(["./probe-bridge"]);
+  });
+
+  it("reports a dynamic-import bridge whose string specifier carries import attributes", () => {
+    // The import-attributes form adds a second argument; the first argument is
+    // still the plain string literal that names the module.
+    const bridge =
+      'export const vendor = await import("./transports/better-stack", { with: { type: "json" } });\n';
+
+    expect(dynamicImportSpecifiersOf(bridge)).toEqual(["./transports/better-stack"]);
+    expect(
+      vendorModuleDynamicImportBridgesOf([
+        { specifier: "./probe-bridge", dir: FACADE_DIR, text: bridge },
+      ])
+    ).toEqual(["./probe-bridge"]);
+  });
+
+  it.each([
+    ["the whole specifier", "export const vendor = await import(`./${name}`);\n"],
+    ["only its head", "export const vendor = await import(`${dir}/transports/better-stack`);\n"],
+  ])("reads no specifier from a template literal that substitutes %s", (_shape, bridge) => {
+    // A substituted template is computed at run time: its text holds no
+    // literal path, so the reader stays silent instead of matching a prefix
+    // and reporting a bridge it cannot resolve.
+    expect(dynamicImportSpecifiersOf(bridge)).toEqual([]);
+    expect(
+      vendorModuleDynamicImportBridgesOf([
+        { specifier: "./probe-bridge", dir: FACADE_DIR, text: bridge },
+      ])
+    ).toEqual([]);
+  });
+
+  it("reports a string literal that only mentions a dynamic import of the vendor module", () => {
+    // Fail closed, and measured rather than incidental: without a parser the
+    // reader cannot tell a call from a mention, so an ordinary string that
+    // spells the call is reported and a human reads the failure.
+    const mention =
+      "export const note = 'see import(\"./transports/better-stack\") for details';\n";
+
+    expect(dynamicImportSpecifiersOf(mention)).toEqual(["./transports/better-stack"]);
+    expect(
+      vendorModuleDynamicImportBridgesOf([
+        { specifier: "./probe-bridge", dir: FACADE_DIR, text: mention },
+      ])
+    ).toEqual(["./probe-bridge"]);
+  });
+
+  it("stays silent on a dynamic import that only appears in a comment", () => {
+    // The true negative beside the mention case: every reader drops comments
+    // before it reads, so neither a line nor a block comment can red this spec.
+    const commented = [
+      '// import("./transports/better-stack") loads the vendor transport',
+      '/* import("./transports/better-stack") */',
+      "export const value = 1;",
+      "",
+    ].join("\n");
+
+    expect(dynamicImportSpecifiersOf(commented)).toEqual([]);
   });
 
   it("resolves a nested dynamic import against the one-hop module's own directory", () => {
