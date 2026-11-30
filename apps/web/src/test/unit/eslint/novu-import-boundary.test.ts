@@ -1,7 +1,7 @@
 import { ESLint, Linter } from "eslint";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 /**
  * AC1 — the Novu SDK import boundary.
@@ -26,6 +26,14 @@ import { describe, expect, it } from "vitest";
  * syntactic boundary rule sidesteps both, and no `eslint.config.mjs` source text
  * is snapshotted.)
  *
+ * **Why the configs are resolved once, in `beforeAll`.** The first
+ * `calculateConfigForFile` call loads the whole TypeScript/eslint config graph
+ * (~1.1 s idle, measured 2026-11-30); every later call costs 14–38 ms. Resolved
+ * inside the first case, that cold load shared the case's default 5 000 ms
+ * budget, and a full `unit` run under load reddened it with
+ * `Test timed out in 5000ms`. The warm-up owns its own ceiling, so the cases keep
+ * Vitest's default budget and every assertion stays byte-identical.
+ *
  * The spec is RED until the boundary exists — today the resolved options carry
  * no Novu pattern for any probed path, so a Novu import is not reported.
  */
@@ -33,17 +41,48 @@ import { describe, expect, it } from "vitest";
 const repoRoot = fileURLToPath(new URL("../../../../../../", import.meta.url));
 
 /**
+ * The paths whose resolved config the boundary is probed at: one file per zone
+ * the rule distinguishes, plus the two zones it exempts.
+ */
+const PROBED_PATHS = [
+  "apps/web/src/server/services/notification-sender.ts",
+  "apps/web/src/app/api/v1/notifications/route.ts",
+  "apps/web/src/server/domain/notification.ts",
+  "apps/web/src/server/adapters/novu/novu-transport.ts",
+  "scripts/novu/upsert-workflows.ts",
+] as const;
+
+/** The real flat config `ESLint` resolves for one probed path. */
+type ResolvedFlatConfig = Awaited<ReturnType<ESLint["calculateConfigForFile"]>>;
+
+/** Each probed path's resolved config, filled once by the warm-up below. */
+const resolvedConfigs = new Map<string, ResolvedFlatConfig>();
+
+beforeAll(async () => {
+  const eslint = new ESLint({ cwd: repoRoot });
+
+  for (const filePath of PROBED_PATHS) {
+    resolvedConfigs.set(filePath, await eslint.calculateConfigForFile(`${repoRoot}${filePath}`));
+  }
+}, 60_000);
+
+/**
  * Report the rule ids that flag `code` when linted as `filePath` under the
- * repository's real ESLint configuration.
+ * repository's real ESLint configuration, already resolved by the warm-up.
  *
  * @param filePath - Repo-relative path whose resolved config governs the lint.
  * @param code - Synthetic source to lint.
  * @returns The ids of the rules that reported a problem (parsing/other
  *   rule-less messages are excluded).
+ * @throws If `filePath` is not one of {@link PROBED_PATHS}, so a new case cannot
+ *   silently lint under no boundary at all.
  */
-async function reportedRuleIds(filePath: string, code: string): Promise<string[]> {
-  const eslint = new ESLint({ cwd: repoRoot });
-  const config = await eslint.calculateConfigForFile(`${repoRoot}${filePath}`);
+function reportedRuleIds(filePath: string, code: string): string[] {
+  if (!resolvedConfigs.has(filePath)) {
+    throw new Error(`${filePath} has no resolved ESLint config; add it to PROBED_PATHS`);
+  }
+
+  const config = resolvedConfigs.get(filePath);
   const boundary = config?.rules?.["no-restricted-imports"];
 
   const linter = new Linter({ configType: "flat" });
@@ -65,9 +104,9 @@ async function reportedRuleIds(filePath: string, code: string): Promise<string[]
 }
 
 describe("Novu SDK import boundary (AC1)", () => {
-  it("reports a scoped Novu SDK import from a server service module", async () => {
+  it("reports a scoped Novu SDK import from a server service module", () => {
     // Act
-    const ruleIds = await reportedRuleIds(
+    const ruleIds = reportedRuleIds(
       "apps/web/src/server/services/notification-sender.ts",
       'import { Novu } from "@novu/node";\n'
     );
@@ -76,9 +115,9 @@ describe("Novu SDK import boundary (AC1)", () => {
     expect(ruleIds).toContain("no-restricted-imports");
   });
 
-  it("reports the bare novu package import from a route handler", async () => {
+  it("reports the bare novu package import from a route handler", () => {
     // Act
-    const ruleIds = await reportedRuleIds(
+    const ruleIds = reportedRuleIds(
       "apps/web/src/app/api/v1/notifications/route.ts",
       'import Novu from "novu";\n'
     );
@@ -87,9 +126,9 @@ describe("Novu SDK import boundary (AC1)", () => {
     expect(ruleIds).toContain("no-restricted-imports");
   });
 
-  it("reports a scoped Novu SDK import from a domain module", async () => {
+  it("reports a scoped Novu SDK import from a domain module", () => {
     // Act
-    const ruleIds = await reportedRuleIds(
+    const ruleIds = reportedRuleIds(
       "apps/web/src/server/domain/notification.ts",
       'import { Workflow } from "@novu/api";\n'
     );
@@ -98,9 +137,9 @@ describe("Novu SDK import boundary (AC1)", () => {
     expect(ruleIds).toContain("no-restricted-imports");
   });
 
-  it("does not report a Novu SDK import inside the Novu adapter", async () => {
+  it("does not report a Novu SDK import inside the Novu adapter", () => {
     // Act
-    const ruleIds = await reportedRuleIds(
+    const ruleIds = reportedRuleIds(
       "apps/web/src/server/adapters/novu/novu-transport.ts",
       'import { Novu } from "@novu/node";\n'
     );
@@ -109,9 +148,9 @@ describe("Novu SDK import boundary (AC1)", () => {
     expect(ruleIds).not.toContain("no-restricted-imports");
   });
 
-  it("does not report a Novu SDK import inside the scripts/novu admin CLI", async () => {
+  it("does not report a Novu SDK import inside the scripts/novu admin CLI", () => {
     // Act
-    const ruleIds = await reportedRuleIds(
+    const ruleIds = reportedRuleIds(
       "scripts/novu/upsert-workflows.ts",
       'import { Novu } from "@novu/node";\n'
     );

@@ -28,7 +28,7 @@
 
 import { execFileSync } from "node:child_process";
 import { readdirSync, readFileSync, type Dirent } from "node:fs";
-import { basename, join, posix, relative, sep } from "node:path";
+import { basename, join, posix, relative, resolve, sep } from "node:path";
 
 import type {
   MeasuredCommitCheck,
@@ -249,6 +249,321 @@ export function collectSourceFiles(root: string, dir: string, collected: string[
   }
 }
 
+/* ------------------------------------------------------------------------- *
+ * The batched tracked-tree read
+ * ------------------------------------------------------------------------- */
+
+/**
+ * **Why a batched read.** A `readFileSync` per file costs one syscall per file,
+ * and the two repository guards read 911 source files plus 506 records — a few
+ * thousand synchronous reads inside a case that keeps Vitest's 5 000 ms budget.
+ * Measured in a full `unit` run, that case took 7 3xx ms and reddened the run
+ * with `Test timed out in 5000ms` on a tree that passes in isolation.
+ *
+ * **What it reads.** A **git root** is read from its **committed tree (`HEAD`)**,
+ * not from the working copy: one `git ls-tree -r HEAD` listing and one
+ * `git cat-file --batch --buffer` pass over the announced blobs. That is the same
+ * invariant, and the same reader shape, as the merged platform-door scan
+ * (`readTrackedServerTree` in `platform-door-tenant-collections.test.ts`, PR
+ * #1019). The boundary is deliberate and not silent: on a git root an
+ * **uncommitted** citation is out of scope, because the guard answers for what
+ * the repository *ships* at `HEAD`.
+ *
+ * **What it does not read.** A root that is not a work tree — every
+ * `makeTempRepoRoot` fixture, whose content is never committed — keeps the
+ * {@link collectSourceFiles} + {@link readTextFile} directory walk unchanged, so
+ * the fixture semantics (`docs/adr` ENOENT, bad-root throws, per-file reads) are
+ * exactly what they were. So does a root that is a *subdirectory* of a work
+ * tree: `git -C` answers for the enclosing repository, and reading that tree
+ * would name paths outside the population the caller asked about.
+ *
+ * Every read is memoised per resolved root for the process, so the second
+ * repository case reuses the first one's tree instead of paying for it again.
+ */
+
+/** A file `HEAD` holds for the population being read. */
+interface TrackedEntry {
+  /** Repo-relative POSIX path, as `git ls-tree` writes it. */
+  readonly path: string;
+
+  /** The blob id `HEAD` holds for `path`, checked against the batch answer. */
+  readonly oid: string;
+}
+
+/** The tree the guard reads records out of. */
+const ADR_RECORD_ROOT = "docs/adr";
+
+/** The tracked source tree per resolved root; `null` records "not a work tree". */
+const trackedSourceTreeByRoot = new Map<string, ReadonlyMap<string, string> | null>();
+
+/** The tracked `docs/adr` file names per resolved root; `null` as above. */
+const trackedAdrNamesByRoot = new Map<string, readonly string[] | null>();
+
+/** The tracked in-scope record texts per resolved root; `null` as above. */
+const trackedAdrRecordsByRoot = new Map<string, ReadonlyMap<string, string> | null>();
+
+/**
+ * The top level of `root`'s work tree, or `null` when `root` is not exactly a
+ * git work tree.
+ *
+ * `git -C <root> rev-parse --show-toplevel` succeeds inside any subdirectory of
+ * a repository too, so the answer is accepted only when it *is* `root`: a
+ * subdirectory root would otherwise be read against the enclosing repository's
+ * `HEAD`, naming paths outside the population. A root that is not a repository
+ * at all (the temp fixtures) falls back to the directory walk.
+ */
+function gitWorkTreeTopLevel(root: string): string | null {
+  let topLevel: string;
+  try {
+    topLevel = execFileSync("git", ["-C", root, "rev-parse", "--show-toplevel"], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+      env: gitReadEnv(),
+      maxBuffer: 1024 * 1024,
+    }).trim();
+  } catch {
+    return null;
+  }
+
+  return topLevel.length > 0 && resolve(topLevel) === resolve(root) ? topLevel : null;
+}
+
+/**
+ * One `git ls-tree -r HEAD` pass over `roots`, in git's own (sorted) path order.
+ *
+ * Fail-closed: a line that is not `<mode> <type> <oid>\t<path>`, and an entry
+ * whose type is not `blob`, both throw. A symlink (mode `120000`) is dropped,
+ * because {@link collectSourceFiles} never reads one either — `Dirent.isFile()`
+ * is false for it — so the batched population is the walked population.
+ */
+function trackedBlobEntries(topLevel: string, roots: readonly string[]): TrackedEntry[] {
+  const listing = execFileSync("git", ["-C", topLevel, "ls-tree", "-r", "HEAD", "--", ...roots], {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+    env: gitReadEnv(),
+    maxBuffer: 64 * 1024 * 1024,
+  });
+
+  const entries: TrackedEntry[] = [];
+  for (const line of listing.split("\n")) {
+    if (line.length === 0) {
+      continue;
+    }
+
+    const tab = line.indexOf("\t");
+    const [mode, type, oid] = tab === -1 ? [] : line.slice(0, tab).split(" ");
+    if (tab === -1 || mode === undefined || type !== "blob" || oid === undefined) {
+      throw new Error(`git ls-tree answered a line this reader cannot parse: ${line}`);
+    }
+    if (mode === "120000") {
+      continue;
+    }
+
+    entries.push({ path: line.slice(tab + 1), oid });
+  }
+
+  return entries;
+}
+
+/**
+ * One `git cat-file --batch --buffer` pass over `entries`, fed as `HEAD:<path>`.
+ *
+ * Each answer is paired with the path it was asked for, **positionally**, and
+ * must echo the oid `ls-tree` announced for that path, must say `blob`, and must
+ * carry a size. `<name> missing`, a non-`blob` answer, a stream truncated inside
+ * an announced blob and any unparsed trailing byte all throw: a wrong root or a
+ * wrong `HEAD` must never yield a silently smaller population that passes
+ * vacuously.
+ */
+function readTrackedBlobs(
+  topLevel: string,
+  entries: readonly TrackedEntry[]
+): ReadonlyMap<string, string> {
+  const batch = execFileSync("git", ["-C", topLevel, "cat-file", "--batch", "--buffer"], {
+    input: `${entries.map((entry) => `HEAD:${entry.path}`).join("\n")}\n`,
+    // The whole swept population measures ~9 MB; the ceiling leaves room to grow.
+    maxBuffer: 64 * 1024 * 1024,
+    stdio: ["pipe", "pipe", "ignore"],
+    env: gitReadEnv(),
+  });
+
+  const contents = new Map<string, string>();
+  let offset = 0;
+  for (const entry of entries) {
+    const headerEnd = batch.indexOf(0x0a, offset);
+    if (headerEnd === -1) {
+      throw new Error(`git cat-file --batch truncated its stream before ${entry.path}`);
+    }
+
+    const [oid, type, size] = batch.toString("utf8", offset, headerEnd).split(" ");
+    if (oid !== entry.oid || type !== "blob" || size === undefined) {
+      throw new Error(
+        `git cat-file --batch did not answer ${entry.path} with the blob ${entry.oid} that ` +
+          `ls-tree announced, so HEAD and the listing disagree`
+      );
+    }
+
+    const start = headerEnd + 1;
+    const end = start + Number(size);
+    if (!Number.isInteger(end) || end > batch.length) {
+      throw new Error(`git cat-file --batch ended inside the blob it announced for ${entry.path}`);
+    }
+
+    contents.set(entry.path, batch.toString("utf8", start, end));
+    offset = end + 1; // the newline git writes after each blob
+  }
+
+  if (offset !== batch.length) {
+    throw new Error(
+      `git cat-file --batch left ${String(batch.length - offset)} unparsed bytes, so the ` +
+        `listing and the stream disagree`
+    );
+  }
+
+  return contents;
+}
+
+/** Is `path` one that {@link collectSourceFiles} would collect? */
+function isSweptSourcePath(path: string): boolean {
+  if (!SOURCE_FILE_EXTENSIONS.some((extension) => path.endsWith(extension))) {
+    return false;
+  }
+
+  return !path.split("/").some((segment) => SKIPPED_SOURCE_DIRECTORIES.has(segment));
+}
+
+/**
+ * The source population of a **git** root, read from its committed tree, or
+ * `null` when `root` is not a work tree (and the caller must walk).
+ *
+ * The population definition is exactly {@link collectSourceFiles}'s —
+ * {@link SOURCE_SWEEP_ROOTS}, the same six extensions,
+ * {@link SKIPPED_SOURCE_DIRECTORIES} at any depth, sorted path order — read from
+ * `HEAD` instead of the working copy (see the batched-read section above).
+ * Memoised per resolved root for the process, so the accuracy guard and the
+ * existence guard see one tree and the second case pays nothing.
+ *
+ * @param root - Absolute path to the repository root.
+ * @returns `path -> text` in sorted path order; `null` for a non-git root.
+ * @throws If `HEAD` lists no swept source file, or the batch stream is
+ *   truncated, mislabelled or unparseable — a wrong root must never pass
+ *   vacuously.
+ */
+export function readTrackedSourceTree(root: string): ReadonlyMap<string, string> | null {
+  const key = resolve(root);
+  const cached = trackedSourceTreeByRoot.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const topLevel = gitWorkTreeTopLevel(root);
+  let tree: ReadonlyMap<string, string> | null = null;
+  if (topLevel !== null) {
+    const entries = trackedBlobEntries(topLevel, SOURCE_SWEEP_ROOTS).filter((entry) =>
+      isSweptSourcePath(entry.path)
+    );
+    if (entries.length === 0) {
+      throw new Error(
+        `git ls-tree listed no swept source file under ${SOURCE_SWEEP_ROOTS.join(", ")} at HEAD ` +
+          `in ${root}, so the sweep would pass vacuously`
+      );
+    }
+    tree = readTrackedBlobs(topLevel, entries);
+  }
+
+  trackedSourceTreeByRoot.set(key, tree);
+  return tree;
+}
+
+/**
+ * The files at the **top level** of `docs/adr` in `HEAD`, or `null` when `root`
+ * is not a work tree. Recursive listing plus a one-segment filter is what a
+ * non-recursive `readdirSync` would see, and it keeps a record in a
+ * subdirectory out of the population the walk never read.
+ *
+ * @throws If `HEAD` holds no file under `docs/adr`: on a git root a missing
+ *   record directory is a wrong root, not an empty sweep.
+ */
+function trackedAdrEntries(root: string): { topLevel: string; entries: TrackedEntry[] } | null {
+  const topLevel = gitWorkTreeTopLevel(root);
+  if (topLevel === null) {
+    return null;
+  }
+
+  const entries = trackedBlobEntries(topLevel, [ADR_RECORD_ROOT]).filter(
+    (entry) =>
+      entry.path.startsWith(`${ADR_RECORD_ROOT}/`) &&
+      !entry.path.slice(ADR_RECORD_ROOT.length + 1).includes("/")
+  );
+  if (entries.length === 0) {
+    throw new Error(
+      `git ls-tree listed no file under ${ADR_RECORD_ROOT} at HEAD in ${root}, so the guard ` +
+        `would read no record at all`
+    );
+  }
+
+  return { topLevel, entries };
+}
+
+/** The bare name of a top-level `docs/adr` entry. */
+function adrRecordName(entry: TrackedEntry): string {
+  return entry.path.slice(ADR_RECORD_ROOT.length + 1);
+}
+
+/**
+ * The bare names of the files `HEAD` holds at the top level of `docs/adr`, or
+ * `null` when `root` is not a work tree. Memoised per resolved root.
+ *
+ * The existence guard needs only the names, so this is one `ls-tree` pass and
+ * no blob read.
+ *
+ * @param root - Absolute path to the repository root.
+ * @returns Sorted bare names, `README.md` included (the guard drops it itself).
+ */
+export function readTrackedAdrRecordNames(root: string): readonly string[] | null {
+  const key = resolve(root);
+  const cached = trackedAdrNamesByRoot.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const tracked = trackedAdrEntries(root);
+  const names = tracked === null ? null : tracked.entries.map(adrRecordName).sort(compareStrings);
+
+  trackedAdrNamesByRoot.set(key, names);
+  return names;
+}
+
+/**
+ * The in-scope `ADR-*.md` records `HEAD` holds at the top level of `docs/adr`,
+ * or `null` when `root` is not a work tree. One batch pass, memoised per
+ * resolved root: this is the other half of the accuracy guard's cost — 506
+ * record reads — and the second case in the file reuses it.
+ *
+ * @param root - Absolute path to the repository root.
+ * @returns `docs/adr/<name> -> text`, in sorted path order; `null` for a
+ *   non-git root.
+ */
+export function readTrackedAdrRecords(root: string): ReadonlyMap<string, string> | null {
+  const key = resolve(root);
+  const cached = trackedAdrRecordsByRoot.get(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+
+  const tracked = trackedAdrEntries(root);
+  const records =
+    tracked === null
+      ? null
+      : readTrackedBlobs(
+          tracked.topLevel,
+          tracked.entries.filter((entry) => IN_SCOPE_ADR_NAME_PATTERN.test(adrRecordName(entry)))
+        );
+
+  trackedAdrRecordsByRoot.set(key, records);
+  return records;
+}
+
 /**
  * Apply {@link checkSourceAdrReferences} to a real working tree: read the
  * resolvable numbers out of `<root>/docs/adr/`, then every source file under
@@ -259,14 +574,37 @@ export function collectSourceFiles(root: string, dir: string, collected: string[
  * the `.worktrees/` of a shared checkout) is never read, so the result does not
  * depend on whether a build ran.
  *
+ * **On a git root the population is the committed tree (`HEAD`)**, read through
+ * the batched reader ({@link readTrackedSourceTree}), not the working copy: the
+ * guard answers for what the repository ships, so an uncommitted citation is
+ * deliberately out of scope. A root that is not a work tree — the
+ * `makeTempRepoRoot` fixtures — keeps the per-file directory walk below
+ * unchanged.
+ *
  * @param root - Absolute path to the repository root.
  * @returns The same report shape as {@link checkSourceAdrReferences}.
  * @throws If `docs/adr`, `apps` or `packages` cannot be read — a wrong root must
  * fail loudly instead of sweeping nothing and reporting a vacuous pass.
  */
 export function checkRepositoryAdrReferences(root: string): SourceAdrReferenceResult {
-  // The ADR directory is read first on purpose: a bad root throws here, before
-  // any source is collected, so "no references found" can never be a false pass.
+  const trackedSources = readTrackedSourceTree(root);
+  if (trackedSources !== null) {
+    const trackedAdrFileNames = readTrackedAdrRecordNames(root);
+    if (trackedAdrFileNames === null) {
+      throw new Error(
+        `${root} answered as a work tree for its sources but not for ${ADR_RECORD_ROOT}`
+      );
+    }
+
+    return checkSourceAdrReferences(
+      [...trackedSources].map(([path, text]) => ({ path, text })),
+      trackedAdrFileNames
+    );
+  }
+
+  // The directory walk — a root that is not a git work tree. The ADR directory
+  // is read first on purpose: a bad root throws here, before any source is
+  // collected, so "no references found" can never be a false pass.
   const adrFileNames = readDirectoryEntries(join(root, "docs/adr"))
     .filter((entry) => entry.isFile())
     .map((entry) => entry.name);
