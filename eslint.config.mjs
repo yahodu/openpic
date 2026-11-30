@@ -102,6 +102,48 @@ export default tseslint.config(
     rules: { "no-restricted-properties": "off" },
   },
   {
+    // Import boundary, directory-independent (ADR-0999 K1): the logging façade
+    // is the only logging module a non-logging source may import, wherever that
+    // source lives — `middleware.ts`, `instrumentation.ts` and `scripts/**` sit
+    // outside the two narrower trees below and would otherwise reach the vendor
+    // adapter unchecked. Allowed: the `@/server/logging` façade (the `Logger`
+    // port), `@/server/logging/edge` (the dependency-free edge serializer
+    // `middleware.ts` uses), and the `@/server/adapters/**` / Novu boundaries
+    // that the narrower objects below restore for the paths they cover.
+    files: ["apps/web/src/**", "scripts/**"],
+    ignores: [
+      "apps/web/src/server/logging/**",
+      "apps/web/src/test/**",
+      "**/*.test.ts",
+      "**/*.test.tsx",
+      "**/test/**",
+      "**/mocks/**",
+      "**/e2e/**",
+    ],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: [
+                "@/server/logging/transports/**",
+                "**/server/logging/transports/**",
+                "@/server/logging/types",
+                "**/server/logging/types",
+                "@/server/logging/redaction",
+                "**/server/logging/redaction",
+                "@/server/logging/serialize-error",
+                "**/server/logging/serialize-error",
+              ],
+              message: "Import only the Logger port from @/server/logging.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // Import boundary: route handlers must not reach into adapters directly,
     // and nobody outside the logging folder may import its internals — only
     // the `Logger` port from `@/server/logging`.
