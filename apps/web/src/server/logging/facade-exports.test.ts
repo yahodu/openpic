@@ -15,7 +15,7 @@ import * as logging from "@/server/logging";
  * second, unselected way to build a transport. It bypasses `LOG_TRANSPORTS`,
  * which is the one seam a log-shipping swap is priced at (ADR-0998 **D6**).
  *
- * Eight directions are pinned:
+ * Nine directions are pinned:
  *   1. the runtime namespace does not carry `betterStackTransport`;
  *   2. no *export statement* in `index.ts` names `betterStackTransport` or
  *      `BetterStackTransportOptions`;
@@ -48,8 +48,9 @@ import * as logging from "@/server/logging";
  *      alias (`@/server/logging/transports/better-stack`, resolved through a
  *      one-entry table that mirrors `apps/web/tsconfig.json` `paths`,
  *      `{ "@/*": ["./src/*"] }`, with the `src` root derived positionally from this
- *      spec's own location, so the tsconfig is never read: this spec still reads
- *      exactly one file, the barrel it scans) and extensioned (`…/better-stack.js`,
+ *      spec's own location, so the tsconfig is never read: the files this spec
+ *      reads are the barrel and the one-hop modules it re-exports, never the
+ *      tsconfig) and extensioned (`…/better-stack.js`,
  *      whose `.js`/`.ts`/`.tsx` suffix is stripped before the candidate shapes are
  *      appended, because `moduleResolution: "Bundler"` maps `./x.js` to `x.ts`).
  *      One reading stays out of scope: a bare package specifier (`pino`,
@@ -65,8 +66,16 @@ import * as logging from "@/server/logging";
  *      specifier, for every import clause: a type-only or side-effect import of
  *      the vendor module is reported too (fail closed, as 7 does for `export
  *      type`).
+ *   9. no module the barrel re-exports one hop away *loads* the vendor module
+ *      with an `import(…)` expression either: `export const vendor = await
+ *      import("./transports/better-stack")` is not an import statement, so
+ *      direction 8's static reader cannot see it, and the barrel carries
+ *      `vendor.betterStackTransport` while 1–8 stay green. The rule is the same
+ *      resolved path, read from the expression's own specifier, so the
+ *      relative, alias and extensioned arms are shared with direction 8, and a
+ *      nested specifier resolves against the module's own directory;
  *
- * Directions 6, 7 and 8 stop at one hop and at the factory name / module path.
+ * Directions 6, 7, 8 and 9 stop at one hop and at the factory name / module path.
  * They stay blind to the type-only *name* bridge at the barrel (`export type {
  * VendorOptions } from "./probe-bridge"`, the bridge re-aliasing the vendor
  * options type) on purpose: a type cannot build a transport. Direction 7 is
@@ -85,9 +94,13 @@ import * as logging from "@/server/logging";
  * of scope because an unbounded walk over re-exports can cycle, and a bounded
  * two-hop walk is a wider contract than ADR-0999 K1 asks for: widening it needs
  * an explicit depth bound and its own card, not a looser assertion here. The
- * residual is recorded, never asserted as correct.
+ * residual is recorded, never asserted as correct. The dynamic-import bridge —
+ * `export const vendor = await import("./transports/better-stack")` with the
+ * barrel re-exporting `vendor` — was a residual of the same class: measured
+ * `22 passed (22)` with the factory at `vendor.betterStackTransport` when
+ * direction 8 was reviewed. It is now pinned by direction 9, not recorded.
  *
- * Directions 2, 4, 5, 6, 7 and 8 read text, not types: TypeScript cannot assert the
+ * Directions 2, 4, 5, 6, 7, 8 and 9 read text, not types: TypeScript cannot assert the
  * absence of an export (`@ts-expect-error` passes in both states of the world,
  * and the repository uses none under `apps/web/src/test/**`). The scans are
  * scoped to statements on purpose — `index.ts` imports the vendor factory and
@@ -236,8 +249,8 @@ function reExportSpecifiersOf(source: string): string[] {
  * `apps/web/tsconfig.json` `paths` (`{ "@/*": ["./src/*"] }`) — one entry — and
  * is derived positionally from this spec's own location: the façade directory
  * is `<web-app>/src/server/logging`, so two levels up is `<web-app>/src`. The
- * tsconfig is deliberately not read: this spec reads exactly one file, the
- * barrel it scans.
+ * tsconfig is deliberately not read: this spec reads the barrel plus the
+ * one-hop modules it re-exports, never the tsconfig.
  */
 const ALIAS_TABLE = [{ prefix: "@/", target: join(FACADE_DIR, "..", "..") }] as const;
 
@@ -460,6 +473,60 @@ function vendorModuleImportSpecifiersOf(module: OneHopModuleSource): string[] {
 function vendorModuleImportBridgesOf(modules: OneHopModuleSource[]): string[] {
   return modules
     .filter((module) => vendorModuleImportSpecifiersOf(module).length > 0)
+    .map((module) => module.specifier);
+}
+
+/**
+ * A module specifier named by a dynamic `import(…)` expression, wherever in the
+ * module it sits: `await import("./x")`, `import("./x").then(…)` and a call
+ * inside a function body all read the same way.
+ *
+ * `importSpecifiersOf` reads top-level *static* `import` statements only, so
+ * the expression form — the one piece of syntax that loads a module without a
+ * statement — is invisible to direction 8.
+ */
+const DYNAMIC_IMPORT_SPECIFIER = /\bimport\s*\(\s*["']([^"']+)["']\s*\)/g;
+
+/** The module specifier of every `import(…)` expression in `source`. */
+function dynamicImportSpecifiersOf(source: string): string[] {
+  const specifiers: string[] = [];
+
+  for (const match of withoutComments(source).matchAll(DYNAMIC_IMPORT_SPECIFIER)) {
+    const specifier = match[1];
+
+    if (specifier !== undefined) {
+      specifiers.push(specifier);
+    }
+  }
+
+  return specifiers;
+}
+
+/**
+ * The `import(…)` specifiers of `module` that resolve to the vendor transport
+ * module.
+ *
+ * `export const vendor = await import("./transports/better-stack")` in a
+ * one-hop module binds the vendor namespace to the barrel without a statement
+ * naming the factory (6), an export specifier naming the vendor path (7) or a
+ * static import naming it (8). The rule is that same resolved path, resolved by
+ * the same `exportTargetPathsOf`, so the relative, alias and extensioned arms
+ * are shared with direction 8.
+ */
+function vendorModuleDynamicImportSpecifiersOf(module: OneHopModuleSource): string[] {
+  return dynamicImportSpecifiersOf(module.text).filter((specifier) =>
+    exportTargetPathsOf(module.dir, specifier).includes(VENDOR_MODULE_PATH)
+  );
+}
+
+/**
+ * Return the specifiers of the one-hop modules that load the vendor module with
+ * an `import(…)` expression. As direction 8, a module is reported by its own
+ * specifier, never by its text.
+ */
+function vendorModuleDynamicImportBridgesOf(modules: OneHopModuleSource[]): string[] {
+  return modules
+    .filter((module) => vendorModuleDynamicImportSpecifiersOf(module).length > 0)
     .map((module) => module.specifier);
 }
 
@@ -813,6 +880,124 @@ describe("logging façade — no vendor transport (ADR-0999 K1)", () => {
           text: "",
         },
       ])
+    ).toEqual([]);
+  });
+
+  // Direction 9 reads the `import(…)` *expression* specifiers of every one-hop
+  // module: `export const vendor = await import("./transports/better-stack")`
+  // is not an import statement, so direction 8's static reader cannot see it,
+  // and the barrel hands out the factory through it all the same.
+
+  it("does not reach the vendor module through a dynamic import inside a one-hop module", () => {
+    const specifiers = reExportSpecifiersOf(FACADE_SOURCE);
+    const modules = oneHopModuleSourcesOf(FACADE_DIR, FACADE_SOURCE);
+
+    // A resolver that reads nothing must not pass: every re-exported module has
+    // to resolve to a file whose text was read. No one-hop module uses an
+    // `import(…)` expression today, so this case cannot tell a working reader
+    // from a dead one — the per-shape controls below are that proof, and they
+    // are why a reader that returns nothing reds seven named cases.
+    expect(specifiers.length).toBeGreaterThan(0);
+    expect(modules.map((module) => module.specifier)).toEqual(specifiers);
+
+    expect(vendorModuleDynamicImportBridgesOf(modules)).toEqual([]);
+  });
+
+  it("reports a dynamic-import bridge that loads the vendor module", () => {
+    // The hole this direction closes, measured when direction 8 was reviewed: a
+    // one-hop module that loads the vendor namespace with `import(…)` and
+    // re-exports it. No statement names the factory, no export specifier names
+    // the vendor path and no static import names it either, yet
+    // `logging.vendor.betterStackTransport` is a function.
+    const bridge = 'export const vendor = await import("./transports/better-stack");\n';
+
+    expect(dynamicImportSpecifiersOf(bridge)).toEqual(["./transports/better-stack"]);
+    expect(
+      vendorModuleDynamicImportBridgesOf([
+        { specifier: "./probe-bridge", dir: FACADE_DIR, text: bridge },
+      ])
+    ).toEqual(["./probe-bridge"]);
+  });
+
+  it.each([
+    [
+      "the alias",
+      'export const vendor = await import("@/server/logging/transports/better-stack");\n',
+    ],
+    ["the .js extension", 'export const vendor = await import("./transports/better-stack.js");\n'],
+    ["the .ts extension", 'export const vendor = await import("./transports/better-stack.ts");\n'],
+    [
+      "the .tsx extension",
+      'export const vendor = await import("./transports/better-stack.tsx");\n',
+    ],
+    [
+      "a call inside a function body",
+      'async function load(): Promise<unknown> {\n  return import("./transports/better-stack");\n}\n',
+    ],
+  ])("reports a dynamic import of the vendor module through %s", (_shape, bridge) => {
+    expect(
+      vendorModuleDynamicImportBridgesOf([
+        { specifier: "./probe-bridge", dir: FACADE_DIR, text: bridge },
+      ])
+    ).toEqual(["./probe-bridge"]);
+  });
+
+  it("resolves a nested dynamic import against the one-hop module's own directory", () => {
+    // `./better-stack` inside `transports/composite.ts` names
+    // `transports/better-stack.ts`, not the file beside the façade.
+    expect(
+      vendorModuleDynamicImportBridgesOf([
+        {
+          specifier: "./transports/composite",
+          dir: join(FACADE_DIR, "transports"),
+          text: 'export const vendor = await import("./better-stack");\n',
+        },
+      ])
+    ).toEqual(["./transports/composite"]);
+  });
+
+  it("stays silent on a dynamic import of a sibling, a prefixed module or a package", () => {
+    // Near misses: `./types` and the aliased `types.ts` are not the vendor
+    // module, a bare package specifier has no candidate path by design, and a
+    // sibling whose name only starts with the vendor module's name resolves to
+    // its own file, never to the vendor transport.
+    expect(
+      vendorModuleDynamicImportBridgesOf([
+        {
+          specifier: "./probe-types-bridge",
+          dir: FACADE_DIR,
+          text: 'export const types = await import("./types");\n',
+        },
+        {
+          specifier: "./probe-alias-types-bridge",
+          dir: FACADE_DIR,
+          text: 'export const types = await import("@/server/logging/types");\n',
+        },
+        {
+          specifier: "./probe-prefix-bridge",
+          dir: FACADE_DIR,
+          text: 'export const options = await import("./transports/better-stack-options");\n',
+        },
+        {
+          specifier: "./probe-package-bridge",
+          dir: FACADE_DIR,
+          text: 'export const pino = await import("pino");\n',
+        },
+        {
+          specifier: "./probe-scoped-package-bridge",
+          dir: FACADE_DIR,
+          text: 'export const vendor = await import("@scope/pkg");\n',
+        },
+      ])
+    ).toEqual([]);
+  });
+
+  it("reads a static import statement as no dynamic import at all", () => {
+    // The two readers stay separate: a static import of the vendor module is
+    // direction 8's offence and must never be reported twice, so the expression
+    // reader ignores it.
+    expect(
+      dynamicImportSpecifiersOf('import * as vendorModule from "./transports/better-stack";\n')
     ).toEqual([]);
   });
 });
