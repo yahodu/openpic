@@ -21,11 +21,14 @@ import { join, relative, sep } from "node:path";
  * under three roots of `apps/web/src` — `server/billing`, `server/payments` and
  * `app/api` — and applies the explicit exclusions in
  * {@link VENDOR_LITERAL_EXCLUSIONS}, each carrying the reason K3/K4 keeps it out
- * of scope. Two further sites are outside the scanned roots by construction and
- * are named here so a reader does not have to reconstruct the decision:
+ * of scope. An exclusion may only name a path *under* one of those roots; a
+ * sibling tree is out of scope by construction. Three further sites are outside
+ * the scanned roots by construction and are named here so a reader does not have
+ * to reconstruct the decision: `server/adapters/**` (the vendor adapters, K4
+ * allows the vendor there, a sibling of `server/payments`),
  * `server/plans/plans.values.ts` (catalogue data, K4's documented exception)
  * and `server/config/env.ts` (the deployment selector, whose job is to name the
- * vendor). Neither is a service, a repository or a route.
+ * vendor). None of them is a service, a repository or a route.
  *
  * **The legacy-name scan.** K3 renames `PaymentProviderKey` to
  * `PaymentAdapterKey`; the old name must stop resolving in production source.
@@ -45,14 +48,21 @@ import { join, relative, sep } from "node:path";
 export const VENDOR_ADAPTER_LITERAL = "cashfree";
 
 /**
- * A *string literal*, not a prose mention: `"cashfree"` or `'cashfree'`.
+ * A *string literal*, not a prose mention: `"cashfree"`, `'cashfree'` or
+ * `` `cashfree` ``.
  *
- * Backticks are deliberately not matched. `server/payments/get-payment-provider.ts`
- * names the adapter inside its docblocks (`` `cashfree` — the vendor adapter ``)
- * and prose is not a branch condition; only a quoted literal in executable code
- * is.
+ * All three quote styles match. A restated key set that differs from the port's
+ * declaration only by two quote characters is still a restatement, so a pattern
+ * that read two styles would leave K3 satisfiable by an edit that changes
+ * nothing semantically.
+ *
+ * Prose is excluded by {@link stripComments} before this pattern is applied, not
+ * by the pattern: `server/payments/get-payment-provider.ts` names the adapter in
+ * its docblocks (`` `cashfree` — the vendor adapter ``) and
+ * `payment-provider.ts` quotes it in double quotes, and prose is not a branch
+ * condition.
  */
-export const VENDOR_LITERAL_PATTERN = /(["'])cashfree\1/;
+export const VENDOR_LITERAL_PATTERN = /(["'`])cashfree\1/;
 
 /**
  * The trees K4 scans, relative to `apps/web/src`.
@@ -75,6 +85,11 @@ export interface SourceViolation {
 /**
  * Paths (relative to `apps/web/src`, POSIX separators) the vendor-literal scan
  * never reports, each with the reason ADR-0999 excludes it.
+ *
+ * Every entry must match a path *under* one of {@link VENDOR_LITERAL_SCAN_ROOTS}.
+ * A sibling tree such as `server/adapters/**` is outside the scan by
+ * construction, so an exclusion for it could never match and would only make the
+ * list look wider than the scan is.
  */
 export const VENDOR_LITERAL_EXCLUSIONS: ReadonlyArray<{
   readonly pattern: RegExp;
@@ -84,11 +99,6 @@ export const VENDOR_LITERAL_EXCLUSIONS: ReadonlyArray<{
     pattern: /^server\/payments\/payment-provider\.ts$/,
     reason:
       "K3: the port is where the single key set is declared — PAYMENT_ADAPTER_KEYS is the one place the literal belongs",
-  },
-  {
-    pattern: /^server\/adapters\//,
-    reason:
-      "K4: the vendor adapters may name the vendor; they live at server/adapters/**, a sibling of the scanned server/payments root",
   },
   {
     pattern: /\.test\.tsx?$/,
@@ -185,6 +195,59 @@ export function scanSources(
   return violations.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line);
 }
 
+/**
+ * `source` with every comment blanked out, newlines and line structure kept.
+ *
+ * Blanking (rather than deleting) keeps a match on line `n` of the result on
+ * line `n` of the file, so a reported violation keeps the file's own line
+ * numbers. Line comments and block comments are both stripped, which is what
+ * makes a docblock that quotes the adapter key invisible to
+ * {@link VENDOR_LITERAL_PATTERN}.
+ *
+ * One heuristic, because a regular expression cannot tokenize: a `//` immediately
+ * after a `:` is the one inside a URL scheme (`https://`), not the start of a
+ * comment, so the rest of such a line stays visible to the pattern.
+ *
+ * @param source - The file's text.
+ * @returns The same text with comment characters replaced by spaces.
+ */
+const stripComments = (source: string): string => {
+  let stripped = "";
+  let index = 0;
+
+  while (index < source.length) {
+    const char = source.charAt(index);
+    const next = source.charAt(index + 1);
+
+    if (char === "/" && next === "*") {
+      index += 2;
+      while (index < source.length) {
+        const inner = source.charAt(index);
+        if (inner === "*" && source.charAt(index + 1) === "/") {
+          index += 2;
+          break;
+        }
+        stripped += inner === "\n" ? "\n" : " ";
+        index += 1;
+      }
+      continue;
+    }
+
+    if (char === "/" && next === "/" && source.charAt(index - 1) !== ":") {
+      while (index < source.length && source.charAt(index) !== "\n") {
+        stripped += " ";
+        index += 1;
+      }
+      continue;
+    }
+
+    stripped += char;
+    index += 1;
+  }
+
+  return stripped;
+};
+
 /** What one vendor-literal scan reports. */
 export interface VendorLiteralScan {
   /** The files read, relative to `apps/web/src`, sorted. */
@@ -202,8 +265,9 @@ export interface VendorLiteralScan {
  * second pass over the tree.
  *
  * @param webSrc - Absolute path of `apps/web/src`.
- * @returns The scanned paths and every offending `"cashfree"` literal outside
- *   the documented exclusions.
+ * @returns The scanned paths and every offending adapter-key literal in
+ *   executable code outside the documented exclusions. Comments are stripped
+ *   before matching, so a docblock that quotes the key is not a violation.
  */
 export function scanVendorLiterals(webSrc: string): VendorLiteralScan {
   const scanned: string[] = [];
@@ -216,14 +280,15 @@ export function scanVendorLiterals(webSrc: string): VendorLiteralScan {
         continue;
       }
 
+      const text = readFileSync(file, "utf8");
+      const code = stripComments(text).split("\n");
+
       scanned.push(path);
-      readFileSync(file, "utf8")
-        .split("\n")
-        .forEach((text, index) => {
-          if (VENDOR_LITERAL_PATTERN.test(text)) {
-            violations.push({ file: path, line: index + 1, text: text.trim() });
-          }
-        });
+      text.split("\n").forEach((rawLine, index) => {
+        if (VENDOR_LITERAL_PATTERN.test(code.at(index) ?? "")) {
+          violations.push({ file: path, line: index + 1, text: rawLine.trim() });
+        }
+      });
     }
   }
 
