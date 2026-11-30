@@ -242,9 +242,13 @@ nothing else:
   reasons are `missing_signature_headers`, `unparseable_timestamp`,
   `stale_timestamp` and `signature_mismatch`, with no "unconfigured" arm. The
   fail-closed behaviour itself stays pinned at the adapter layer (both blank-secret
-  arms plus the composition-root case) and the published `401` body does not
-  change. (Round 1 F4: narrowing recorded instead of pinned because nothing the
-  route can observe distinguishes "blank secret" from "bad signature".)
+  arms plus the composition-root case). The `401` body is unchanged for a
+  configured secret; under a blank secret the timestamp pre-check now answers
+  first, so a stale delivery gets `stale_signature` where it used to get
+  `invalid_signature` (§Review round 3 corrects the earlier reading that it did
+  not change at all). (Round 1 F4: narrowing recorded instead of pinned because
+  nothing the route can observe distinguishes "blank secret" from "bad
+  signature".)
 - **Not pinned here:** that the route passes **only** the three `webhook-*`
   headers (a superset would also verify), and that the adapter's option is
   optional rather than required. Both are deliberately left to the GREEN; the
@@ -280,6 +284,106 @@ exactly 5, `adr-*` guards `396 passed (396)`) and approved with one Medium
 finding: the `ses` branch of the composition root was unpinned (§Consequences).
 It is closed by the two cases and the corrected case count above; the PR stays a
 draft.
+
+## Review round 3 — the GREEN (approved with findings)
+
+Round 3 is the first review of the **implementation** rather than of the pin
+pack. It read PR [#1002](https://github.com/yahodu/openpic-webapp/pull/1002) at
+head `d304d099` and verified the landing instead of assuming it: `d304d099^{tree}`
+= `4328bfe9^{tree}` = `4fbe0019c4852ce60e0a171810582718940142c9`, so the bytes
+reviewed are the bytes on `main`. The PR is `MERGED`, `mergedAt
+2026-11-30T11:28:34Z` (squash `4328bfe9`); when this round ran, only
+`6625c290 chore(release): 1.91.0 [skip ci]` sat above the squash. Verdict:
+**approved with findings** — one Medium and three Low, routed as the two
+follow-up cards below.
+
+### The reviewer's own measurements
+
+Every figure below was taken by the reviewer on the reviewed tree `d304d099`
+(the lane worktree, detached at the head), never copied from the implementer's
+handoff.
+
+| Check                                       | Result                                                                                 |
+| ------------------------------------------- | -------------------------------------------------------------------------------------- |
+| the two `unit` pin files                    | `32 passed (32)`                                                                       |
+| the `integration` pin file                  | `3 passed (3)`                                                                         |
+| the six shipped suites the GREEN card named | `64 passed (64)` over 6 files                                                          |
+| whole `unit` project                        | 206 files: `3664 passed`, `3 skipped` (`3667` total)                                   |
+| whole `integration` project                 | 168 files, `1826 passed (1826)`                                                        |
+| `tsc -p apps/web/tsconfig.json --noEmit`    | exit 0                                                                                 |
+| ESLint on the six shipped production files  | 0 errors                                                                               |
+| `prettier --check "docs/adr/**/*.md"`       | clean                                                                                  |
+| `adr-*` guards                              | `396 passed (396)`                                                                     |
+| the transport-double ripple                 | 24 `verifyWebhook: () => false` lines over 14 spec files, `24 additions / 0 deletions` |
+
+A repeat of the whole-`unit` run, started while another lane's project was also
+running, reddened three cases across two files — slow whole-tree cases, a
+`scanServerTree()` scan among them, which are load-sensitive. The immediate quiet
+re-run (on the trunk, which had gained one file since the reviewed tree) reads
+`207 passed (207)`, `3668 passed | 3 skipped (3671)`, exit 0. Load artefacts of
+slow whole-tree cases, not defects of this landing; noted so a future red on
+those files is not mistaken for one.
+
+### Two corrections the record owed
+
+**The `401` body does change in one corner.** §Consequences said "the published
+`401` body does not change". Measured on a pair of probe worktrees at
+`4328bfe9` and `4328bfe9^`, driving the real `route.POST`: a delivery that is
+**stale** and arrives under a **blank** secret answered `401 invalid_signature`
+before this landing and answers `401 stale_signature` after it, because the
+route's timestamp pre-check now runs before the port's blank-secret refusal.
+Both are the published refusal and both write nothing, so the contract's intent
+holds; the sentence in §Consequences now states the corner instead of
+overclaiming. The `401` body is unchanged for a configured secret.
+
+**D5 costs one thing that was not recorded: the outbound adapter must be
+constructible.** Verification now goes through `getNotificationTransport()`, so
+the receipt route builds the **outbound** transport before the port can answer
+anything. Measured on the same pair of probe worktrees, with
+`MESSAGE_TRANSPORT=ses`, a **blank `NOVU_API_KEY`** and an invalid signature:
+`401 invalid_signature` before, **`500 internal_error`** after — the composition
+root throws `ConfigError(["NOVU_API_KEY"])` while building the transport. This
+is the accepted cost of D5, and it is acceptable: a deployment that cannot
+construct its transport cannot send any notification either, so it is already
+broken in the direction the operator notices first, and
+`docs/Configuration.md` lists `NOVU_API_KEY` as the value the `ses` selection
+requires. **A deployment that enables delivery receipts must set it.**
+
+### The two deviations from the GREEN card's file list
+
+Both are sound, and neither widens the contract.
+
+- **A sixth production file.** `apps/web/src/server/adapters/svix-signature.ts`
+  is not on the card's list. One shared verifier is exactly what D2 asks for:
+  two copies of an HMAC comparison are the drift D2 forbids, and the memory
+  adapter has to verify what the Novu adapter verifies.
+- **`verifyWebhook` is a function-typed property, not a method.** The card quoted
+  the payment port's method signature; the port declares
+  `verifyWebhook: (rawBody: string, headers: WebhookHeaders) => boolean`. The
+  shipped `@typescript-eslint/unbound-method` guard reds the pin spec's
+  `transport.verifyWebhook` read
+  (`message-transport-webhook-verification.test.ts:199`) as soon as the member
+  is a method, and the member reads no `this`. The callable contract the pin
+  spec asserts is unchanged.
+
+### Routed follow-ups
+
+Board cards, cited by id only: neither is a PR or an ADR number, and neither had
+landed when this sign-off was written.
+
+- `t_5d40ba8c` — tests: pin the verifier's non-finite-timestamp arm (executed by
+  no pin today), characterize the two route corners measured above, and fix the
+  stale docblock in `notification-contact-digest.test.ts:120` that still says
+  the receipt route reads the Svix secret.
+- `t_da7414e8` — code: compute the Svix HMAC once per verification instead of
+  once per `v1` entry (measured 6.1–9.2× slower for a rotating header with 32
+  entries, at parity for one).
+
+Recorded without a card, because neither is a defect: `REPLAY_WINDOW_MS =
+300_000` now exists in both the route and the verifier (intentional per D3, and
+nothing pins the two values equal); a fresh adapter is built per webhook `POST`
+(`getNotificationTransport` is not memoized — the same shape the OTP and payment
+paths already have).
 
 ## Out of scope
 
