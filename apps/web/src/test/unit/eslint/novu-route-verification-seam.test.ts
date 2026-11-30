@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 /**
  * Unit / source contract — the Novu receipt inbox does not implement the
- * vendor's wire scheme (ADR-0998 D5, recorded here as ADR-1001).
+ * vendor's wire scheme (ADR-0998 D5, recorded here as ADR-1000).
  *
  * `POST /api/v1/webhooks/novu` shipped as the one route handler that verified
  * its own signature: `createHmac` + `timingSafeEqual` over Svix's

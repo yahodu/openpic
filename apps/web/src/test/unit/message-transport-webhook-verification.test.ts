@@ -14,7 +14,7 @@ import {
 
 /**
  * Unit / contract — inbound webhook verification on the `MessageTransport`
- * port (ADR-0998 D5, recorded here as ADR-1001).
+ * port (ADR-0998 D5, recorded here as ADR-1000).
  *
  * The user story: *as the platform I want a webhook inbox that does not know
  * the notification vendor's wire scheme, so that changing the vendor is an
@@ -92,7 +92,7 @@ function verify(transport: MessageTransport, rawBody: string, headers: Headers):
   const member = (transport as unknown as { readonly verifyWebhook?: unknown }).verifyWebhook;
   if (typeof member !== "function") {
     throw new Error(
-      "the MessageTransport port must declare verifyWebhook(rawBody, headers): boolean (ADR-1001)"
+      "the MessageTransport port must declare verifyWebhook(rawBody, headers): boolean (ADR-1000)"
     );
   }
   return (member as (rawBody: string, headers: Headers) => boolean).call(
