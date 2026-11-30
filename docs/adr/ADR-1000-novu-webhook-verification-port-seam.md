@@ -132,7 +132,12 @@ spec in this repo already carries).
 **Follow-up at the same head (round-2 F-A):** the unit file gained two `ses`
 cases, so it carries **28** and the lane **35**. At the follow-up head both new
 cases red for the same missing member (`28 failed (28)`, identical message), and
-§Consequences records the mutation that shows the pair is load-bearing.
+§Consequences records the mutation that shows the pair is load-bearing. The rest
+of the pin pack keeps its RED state: whole unit `32 failed | 3619 passed |
+3 skipped (3654)` with only the two pin files red, source `4 failed (4)`,
+integration `3 failed (3)`, `tsc -p apps/web/tsconfig.json --noEmit` the same
+five intended errors (byte-identical in CI's `Typecheck` step), `adr-*` guards
+`396 passed (396)`, and CI red only on `ci`/`unit_test`/`test_coverage`.
 
 **The contract is satisfiable as written.** A throwaway near-fix (the member on
 the port, a shared Svix verifier with the replay window and the fail-closed blank
