@@ -303,6 +303,63 @@ describe("a comment opener inside a literal hides nothing below it", () => {
   });
 });
 
+/**
+ * A shortcut that calls `/*` literal whenever the character before it is `"`, `'`
+ * or `[` satisfies both cases above and stays blind to the third quote style —
+ * the template literal. A template's text may also span lines, so a stripper
+ * that ends a template at the first newline blanks the rest of the file just the
+ * same. Each case below therefore restates the key set *below* a template or
+ * single-quoted literal that holds a block-comment opener and asserts the line
+ * number of that restatement.
+ */
+describe("a comment opener inside a template or single-quoted literal hides nothing below it", () => {
+  it("reports a later restatement when a single-line template literal contains a block-comment opener", () => {
+    // Arrange — line 1 is a template literal whose text is a block-comment
+    // opener; the restated key set is on line 3.
+    const root = makeScanTree({
+      "server/billing/probe-adapter-shapes.ts":
+        'const PROBE_TPL = `/*`;\nexport const probeRefsSchema = z.object({\n  provider: z.enum([`cashfree`, "memory"]),\n});\n',
+    });
+
+    // Act
+    const result = scanVendorLiterals(root);
+
+    // Assert — a template literal is a literal, not a comment opener.
+    expect(reportedLines(result)).toEqual(["server/billing/probe-adapter-shapes.ts:3"]);
+  });
+
+  it("reports a later restatement when a template literal spans lines and contains one", () => {
+    // Arrange — the template opens on line 1, carries `/*` on line 2 and closes
+    // on line 3; the restated key set is on line 5, so a stripper that ends the
+    // template at the first newline blanks lines 2–6 alike.
+    const root = makeScanTree({
+      "server/billing/probe-adapter-shapes.ts":
+        'const PROBE_TPL = `\n/*\n`;\nexport const probeRefsSchema = z.object({\n  provider: z.enum([`cashfree`, "memory"]),\n});\n',
+    });
+
+    // Act
+    const result = scanVendorLiterals(root);
+
+    // Assert — the template's newlines are literal text, not its terminator.
+    expect(reportedLines(result)).toEqual(["server/billing/probe-adapter-shapes.ts:5"]);
+  });
+
+  it("reports a later restatement when a single-quoted string contains one", () => {
+    // Arrange — line 1 is a single-quoted string whose text is a
+    // block-comment opener; the restated key set is on line 3.
+    const root = makeScanTree({
+      "server/billing/probe-adapter-shapes.ts":
+        "const PROBE_SQ = '/*';\nexport const probeRefsSchema = z.object({\n  provider: z.enum([`cashfree`, \"memory\"]),\n});\n",
+    });
+
+    // Act
+    const result = scanVendorLiterals(root);
+
+    // Assert — the third quote style must not open a phantom comment either.
+    expect(reportedLines(result)).toEqual(["server/billing/probe-adapter-shapes.ts:3"]);
+  });
+});
+
 describe("VENDOR_LITERAL_EXCLUSIONS — only paths the scan really walks", () => {
   it("excludes the port that declares the key set", () => {
     // Arrange — without the exclusion this file is scanned and reported, so the
