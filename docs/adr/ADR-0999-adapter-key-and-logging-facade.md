@@ -223,8 +223,9 @@ card id and PR only, because none of them mints an ADR number.
 - `t_9cac6fad` — PR #1006: characterizes the plan catalogue's stamped `provider` as a declared
   adapter key.
 - `t_ee23c794` — PR #1008: the logging import boundary now covers every non-logging source.
-- `t_7283b22d` — no PR yet: pins the façade's one-hop re-export path and names the classifier's
-  fail-closed arm.
+- `t_7283b22d` — PR #1014, squash `b4720fe4`: pins the façade's one-hop re-export path and names
+  the classifier's fail-closed arm. The three boundaries the pin chose, and the residual its review
+  routed, are recorded under "The one-hop pin, as landed" below.
 - `t_a577de8e` and `t_6de6839d` — PR #1009 was open when this section was written: the scan's
   comment stripper is literal-blind, so a `/*` inside a string literal or a regex character class
   can hide a restated adapter key; `t_6de6839d` is its GREEN.
@@ -238,8 +239,10 @@ the shape unreachable in this repository. It is recorded and not routed.
 
 At `9eaede0f`, four of the routed follow-ups have landed: `t_9cac6fad` (PR #1006, `641d8fd2`),
 `t_f8b59ea0` (PR #1005, `f403779f`), `t_9197547f` (PR #1007, `43e4dba1`) and `t_ee23c794`
-(PR #1008, `9eaede0f`). `t_7283b22d` is queued with no PR, and the scan-hardening pair
-(`t_a577de8e`, `t_6de6839d`) had not landed: PR #1009 was open and its GREEN was queued.
+(PR #1008, `9eaede0f`). Two of the routed cards were still open at that trunk: `t_7283b22d` was
+queued with no PR and has since landed as PR #1014, squash `b4720fe4` (see above), and the
+scan-hardening pair (`t_a577de8e`, `t_6de6839d`) had not landed: PR #1009 was open and its GREEN was
+queued.
 
 PR #1003 was squash-merged with two accepted deviations from its card: the `PaymentProviderKey`
 grep cannot print nothing, because the legacy name survives as test-tree prose and a scanner
@@ -247,3 +250,52 @@ pattern, and the vendor-literal grep is wider than the card's file list because 
 colocated specs and the port docblock that the card itself asked for.
 
 The five specs that pin K1–K4 read `5 passed (5)` files and `32 passed (32)` tests at `9eaede0f`.
+
+### The one-hop pin, as landed
+
+`t_7283b22d` landed as PR [#1014](https://github.com/yahodu/openpic-webapp/pull/1014), squash
+`b4720fe4`, under the title `test(logging): OP-142 pin the facade against a one-hop re-export`. The
+PR changed one path, `apps/web/src/server/logging/facade-exports.test.ts`, at `+183/−21`: tests
+only, no production code, no `eslint.config.mjs`, and no ADR number, so the ledger and this
+directory are unchanged. Every figure in this subsection is measured by the reviewer on
+`origin/main` `3d931b78`.
+
+- **The focused spec reads `6 passed (6)` at `b4720fe4`.** The six cases are the five original K1
+  pins plus "cannot reach the vendor factory through a one-hop re-exported module". On the trunk
+  above the same spec reads `7 passed (7)`, because a follow-up card has since added a case: six is
+  the count this landing carries, not today's.
+- **The whole `unit` project reads `212 passed (212)` files and `3706 passed | 3 skipped (3709)`;**
+  `tsc -p apps/web/tsconfig.json --noEmit` exits 0, and `eslint` on the spec reads 0 errors and one
+  `security/detect-non-literal-fs-filename` warning at both `8409c3bd` and `b4720fe4` — a delta of 0.
+
+**1. K1 gains a sixth direction, scoped to one hop.** No module the façade re-exports with
+`export … from "./…"` may contain `betterStackTransport`. The five original pins read only the
+`index.ts` text, so a sibling bridge — `export { buildVendorTransport } from "./probe-bridge"` over a
+module that re-exports the vendor factory — passed all five, measured before this landing with
+`"buildVendorTransport" in logging === true`. The case collects every relative re-export specifier
+of the façade, resolves `./x` to `<dir>/x.ts` and then `<dir>/x/index.ts`, asserts that every
+specifier resolved, and asserts that no resolved source carries the factory name. It carries an
+in-case control: the same predicate over the synthetic bridge must report exactly one offending
+source, so a resolver that reads nothing cannot pass silently. A real one-hop bridge reds the case
+with `expected [ './probe-bridge' ] to deeply equal []` while the other five K1 pins stay green.
+
+**2. The type-only half stays out of scope, on the record.** A bridge that re-aliases
+`BetterStackTransportOptions` cannot build a transport, so it is not pinned. `types.ts:114` declares
+that interface rather than re-exporting it, and the façade's own `types.ts` declares the name, so
+the factory name is the only determinate content rule for a re-exported module.
+
+**3. The fail-closed classifier now names its arm.** `wideningExportStatementsOf` became
+`wideningReportOf`, returning `{ starReExports, unrecognisedForms }`, and the case was renamed
+"cannot widen its barrel through a star re-export or an unrecognised export form". The two arms are
+reported apart because one shared list sent a reader hunting a star export that was not there.
+Fail-closed behaviour is deliberately unchanged: an export form outside the alternation still fails
+the case — `export async function probeWidened(): Promise<void> {}` reports `starReExports: []` and
+`unrecognisedForms: [ 'export async function probeWidened(): Promise<void> {}' ]`.
+
+**The residual its review routed.** The round-1 review of PR #1014 measured one hole of the same
+class: a one-hop module that re-exports the vendor **module** by path
+(`export * as vendor from "./transports/better-stack"` over
+`export { vendor } from "./probe-bridge"`) still hands `vendor.betterStackTransport` to a caller
+while the spec stays `6 passed (6)`. It is routed to card `t_e84d1217` (TEST), which landed as PR
+[#1015](https://github.com/yahodu/openpic-webapp/pull/1015), squash `1ddfd4fc`: that landing adds
+the seventh case.
