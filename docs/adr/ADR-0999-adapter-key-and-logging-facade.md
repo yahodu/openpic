@@ -299,3 +299,65 @@ class: a one-hop module that re-exports the vendor **module** by path
 while the spec stays `6 passed (6)`. It is routed to card `t_e84d1217` (TEST), which landed as PR
 [#1015](https://github.com/yahodu/openpic-webapp/pull/1015), squash `1ddfd4fc`: that landing adds
 the seventh case.
+
+### The extended one-hop pin, as landed
+
+The aliased and extensioned arms that the earlier landing listed as residual holes landed as PR
+[#1017](https://github.com/yahodu/openpic-webapp/pull/1017), squash `3d931b78`, head `e617e5c7`,
+under the title `test(logging): OP-142 pin the facade against alias and .js one-hop re-exports`. The
+PR changed one path, `apps/web/src/server/logging/facade-exports.test.ts`, at `+149/−18`: tests only,
+no production code, no `eslint.config.mjs`, and no ADR number. The figures below are the reviewer's
+own re-measure at `origin/main` `2f54b0ec`; the spec blob is byte-identical at `3d931b78` and at that
+trunk, so each count holds at both.
+
+- **One shared resolver, two new readings.** `oneHopCandidatePathsOf` at `1ddfd4fc` became
+  `exportTargetPathsOf(dir, specifier)`, and both levels resolve through it — the barrel's own
+  re-exports, and the nested specifiers inside each one-hop module. The alias reading uses a
+  one-entry table that mirrors `apps/web/tsconfig.json` `paths` (`{ "@/*": ["./src/*"] }`)
+  positionally, with the `src` root derived from the spec's own location, so the tsconfig is never
+  read. The extension reading strips one trailing `.js`/`.ts`/`.tsx` suffix before the candidate
+  shapes are appended, because `moduleResolution: "Bundler"` maps `./x.js` to `x.ts`.
+- **A bare package specifier resolves to nothing, by design.** `pino` and `@scope/pkg` get no
+  reading: neither can name a file inside the logging directory without an alias, and a package
+  entry would need `node_modules`. The file docblock gives that reason, so a later reader does not
+  "fix" the silence.
+- **All three arms bite.** Each probe adds one `probe-bridge.ts` beside the façade and one re-export
+  line to `index.ts`. The unmodified tree reads `7 passed (7)`; after each probe the façade returns
+  to its `b5069a60` content and `git status --porcelain` prints nothing. Each probe reads
+  `1 failed | 6 passed (7)` and names the offending specifier:
+  - nested alias — barrel `export { vendor } from "./probe-bridge"` over
+    `export * as vendor from "@/server/logging/transports/better-stack"` —
+    `AssertionError: expected [ './probe-bridge' ] to deeply equal []`;
+  - nested extension — the same barrel line over
+    `export * as vendor from "./transports/better-stack.js"` —
+    `expected [ './probe-bridge' ] to deeply equal []`;
+  - barrel-level alias — barrel `export { vendor } from "@/server/logging/probe-bridge"` over the
+    relative nested specifier — `expected [ '@/server/logging/probe-bridge' ] to deeply equal []`.
+- **The pin is load-bearing under mutation.** On the pre-change resolver — relative specifiers only,
+  no extension strip — the direction-7 case reads `1 failed | 6 passed (7)`. A one-trait mutation
+  keeps that shape and reds a positive control: no alias arm, no extension strip, or an alias target
+  one directory up, each `1 failed | 6 passed (7)`. A resolver that returns no candidate path reads
+  `2 failed | 5 passed (7)`, because the "must report exactly one offending source" control of
+  directions 6 and 7 both red.
+- **No existing pin lost force.** At `3d931b78` the spec still holds seven `it(` cases, with no
+  rename and no addition. Six of the seven bodies are byte-identical to `1ddfd4fc`; direction 7 is
+  the only changed body, 2550 → 5477 characters.
+- **Two residual holes, on the record, with a card.** Both are pin-coverage gaps in TEST card
+  `t_4eba3111`, not accepted behaviour.
+  - An **import-shaped** one-hop bridge carries no `export … from` statement of its own: it imports
+    the vendor module (`import * as vendorModule from "./transports/better-stack"`) and re-exports
+    the binding (`export { vendorModule as vendor }`) behind the barrel's
+    `export { vendor } from "./probe-bridge"`, so the nested scan has nothing to read. Measured
+    `7 passed (7)`, while `transports/better-stack.ts:61` declares
+    `export function betterStackTransport`, so `logging.vendor.betterStackTransport` is a function.
+  - A **two-hop** chain — barrel → bridge → `transports/probe-mid` → `./better-stack` — also
+    measures `7 passed (7)`. The docblock already limits directions 6 and 7 to one hop, so this hole
+    follows from the pin's definition. It is recorded here so that "all three arms bite" is not read
+    as "every path is closed".
+- **The gates at the measurement trunk.** At `2f54b0ec` the focused spec reads `7 passed (7)`, the
+  `adr` guard filter reads `10 passed (10)` files and `396 passed (396)`, and the whole `unit`
+  project reads `212 passed (212)` files with `3706 passed | 3 skipped (3709)`; `prettier --check`
+  is clean on this record.
+- **The verdict.** `approved with findings`. Every requirement of the review card passed; the two
+  holes are pin-coverage gaps for `t_4eba3111`, which was in flight at this writing and moves the
+  focused count when it lands.
