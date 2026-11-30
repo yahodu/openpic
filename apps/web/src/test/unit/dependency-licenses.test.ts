@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 
 /**
  * Dependency-licence guard — the **durability** half of `ADR-0991` §Decision **D3**.
@@ -39,6 +39,14 @@ import { describe, expect, it } from "vitest";
  * the already-installed tree and opens no socket. When `node_modules` is absent (a
  * bare worktree, a source tarball) the measured cases skip with a reason instead of
  * failing, because a missing tree is not a licence violation.
+ *
+ * **The subprocess cost sits in a hook, not in a case.** Both scopes are read once
+ * in `beforeAll`, so no case pays for a subprocess inside its own budget: the
+ * full-tree call alone measures 2.8 s idle and passed the unit project's 5 000 ms
+ * case budget under load (`Test timed out in 5000ms` at `:371`, 2026-11-30,
+ * `origin/main` `04b3ea48`) on a tree that passes in isolation. The cases keep the
+ * default budget and assert over the memoised inventory instead; no assertion is
+ * relaxed by the hook's larger ceiling.
  *
  * **Failure output is the finding.** Violations are asserted as
  * `name@version → licence` rows, so a red run names the package to remove or the
@@ -184,7 +192,23 @@ type LicenceScope = "all" | "prod";
 const measured = new Map<LicenceScope, Readonly<Record<string, readonly LicenceEntry[]>>>();
 
 /**
+ * The warm-up hook's budget, in ms.
+ *
+ * `pnpm licenses list --json` measures 1.5 s for `--prod` and 2.8 s for the full
+ * tree on an idle host (2026-11-30), so a *case* that pays for the call itself is
+ * one descheduling away from the unit project's 5 000 ms budget — which is how
+ * `:371` reddened a full run with `Test timed out in 5000ms` on a tree that passes
+ * in isolation. The hook runs before the first case and carries the ceiling
+ * instead: 60 000 ms is ~21x the slower idle call, which covers contention. No case
+ * budget moves and no assertion is relaxed.
+ */
+const INVENTORY_WARM_UP_TIMEOUT_MS = 60_000;
+
+/**
  * Read `pnpm licenses list --json` for one scope, once per run.
+ *
+ * Memoised per scope, and warmed for both scopes in the suite's `beforeAll`, so a
+ * measured case never runs the subprocess inside its own budget.
  *
  * `--prod` restricts the inventory to what ships; the unscoped form also carries
  * the dev-only build tooling, which D3 still refuses to let a copyleft package
@@ -357,6 +381,17 @@ describe("when a package carries an allowed licence", () => {
 });
 
 describe.skipIf(!installedTree)(SUITE_TITLE, () => {
+  /**
+   * Pay both `pnpm licenses list` calls before the first case starts, so every
+   * measured case asserts over the memoised inventory instead of shelling out
+   * inside its own budget. The cost is charged once, here, under
+   * `INVENTORY_WARM_UP_TIMEOUT_MS`.
+   */
+  beforeAll(() => {
+    readLicenceInventory("prod");
+    readLicenceInventory("all");
+  }, INVENTORY_WARM_UP_TIMEOUT_MS);
+
   it("ships no licence outside the allow-list in the production set", () => {
     // Arrange — the set that is actually distributed.
     const inventory = readLicenceInventory("prod");
