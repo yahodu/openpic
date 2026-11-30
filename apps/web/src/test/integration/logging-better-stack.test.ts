@@ -2,7 +2,8 @@ import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 
-import { betterStackTransport, createLogger, memoryTransport } from "../../server/logging";
+import { createLogger, memoryTransport } from "../../server/logging";
+import { betterStackTransport } from "../../server/logging/transports/better-stack";
 import { server } from "./setup";
 
 /**
