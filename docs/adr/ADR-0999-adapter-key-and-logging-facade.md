@@ -97,6 +97,44 @@ service, a repository or a route handler.
   card `t_d00d7931` and its pin `t_0735bb68`.
 - Until they land, the violations stay on the record (K2–K4 name the files and lines), so the audit
   trail is not lost and the rule is reviewable before the code moves.
+- **The stored plan ref's `provider` stays a free non-empty string (2026-11-30).** A stored plan's
+  `prices[].externalRefs[].provider` remains `z.string().min(1)` — `externalRefSchema` at
+  `apps/web/src/server/plans/plans.ts:68`, the field at `:69`. It is **not** narrowed to
+  `PAYMENT_ADAPTER_KEYS` (`apps/web/src/server/payments/payment-provider.ts:34`), and
+  `externalRefSchema` must not be tightened without a new record. Every line number below is
+  measured on `origin/main` `1ddfd4fc`.
+  The reason is the read contract. `planSchema` (`plans.ts:102`) is the production **read** gate for
+  stored plan documents and it **throws** — `.parse`, never `safeParse` — at six sites:
+  `apps/web/src/app/api/v1/plans/route.ts:64` (`GET /plans`),
+  `apps/web/src/server/services/subscriptions/catalogue.ts:32` (checkout and upgrade price
+  resolution), `apps/web/src/server/services/entitlements/service.ts:172`,
+  `apps/web/src/server/services/entitlements/view.ts:242`,
+  `apps/web/src/server/billing/webhook-projection.ts:572` (inside `grantRestoresLimit`, which runs in
+  the grant-restore transaction) and
+  `apps/web/src/app/api/v1/tenants/[tenantId]/billing/upgrade/route.ts:176`. Narrowing this read
+  schema would turn a future adapter-key change into an outage until every stored plan document is
+  reseeded or migrated — `GET /plans`, plan and price resolution, entitlement reads and a webhook
+  grant restore would fail for every tenant holding such a document — and K2 already says no
+  migration is needed (`:73`).
+  The write-time guarantee comes from CI plus the single writer, not from the schema. The pin at
+  `apps/web/src/server/plans/plans-catalogue-adapter-key.test.ts:105` asserts that every `SEED_PLANS`
+  stamp is a declared key, and `seedPlans()` is the only production writer of `COLLECTIONS.plans`:
+  `apps/web/src/server/plans/seed-plans.ts:211` parses through `planCatalogueSchema` and `:218`
+  upserts, while every other non-test touch of that collection is a read (`catalogue.ts:31`,
+  `entitlements/service.ts:169`, `entitlements/view.ts:240`, `webhook-projection.ts:569`,
+  `plans/route.ts:59`, the upgrade route `:173`).
+  The asymmetry with billing is deliberate, not drift. `providerRefSchema` is tight — it declares
+  `z.enum(PAYMENT_ADAPTER_KEYS)` at `apps/web/src/server/billing/one-time-charge.ts:30-:31` —
+  because its value is compared and matched:
+  `apps/web/src/server/billing/webhook-projection.ts:781` matches it with
+  `$elemMatch: { provider: ref.provider, kind: "subscription", id: ref.id, env: ref.env }`, and
+  `apps/web/src/server/billing/jobs/billing-reconcile.ts:150`, `:176` and `:209` read
+  `row.ref.provider`. A plan ref's `provider` is provenance that no code reads: `soldPrice()` picks
+  the ref by `kind === "plan"` and returns `ref.id` only
+  (`apps/web/src/server/services/subscriptions/catalogue.ts:54`, `:58`), and the served projection
+  never carries `externalRefs` (`apps/web/src/server/plans/plan-projection.ts:99`, contract §0.15).
+  The forward rule: if a second writer of plan documents ever appears, enforce membership in a
+  catalogue or input schema, or in a write guard — **never** in `planSchema`, which is the read gate.
 
 ## Rejected alternatives
 
