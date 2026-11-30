@@ -148,6 +148,23 @@ pre-check) made all 33 cases pass and left the shipped suites green: `59 passed
 and both receipt-suppression strengths. The probe was then deleted; `git status`
 shows the three spec files and the ADR rename only.
 
+**GREEN (this branch).** The seam is implemented in the figure ADR-0998 D5
+describes: `MessageTransport` declares `verifyWebhook`, both shipped adapters
+implement it through one shared verifier (`apps/web/src/server/adapters/svix-signature.ts`,
+so the memory adapter and the Novu adapter cannot drift), and
+`getMessageTransport()` is the single reader of `getNovuRuntimeConfig().webhookSecret`,
+passing it into whichever adapter it builds. The route keeps only its
+`missing_signature_headers` / `unparseable_timestamp` / `stale_timestamp`
+pre-checks, hands the raw body plus the three `webhook-*` headers to
+`getNotificationTransport().verifyWebhook`, and keeps `createHash` for
+`hashClientIp`. Measured on the implementation: the three pin files are
+`32 passed (32)` in the `unit` project (28 + 4) and `3 passed (3)` in
+`integration`; the whole `unit` project is `3651 passed | 3 skipped (3654)` and
+the whole `integration` project `1826 passed (1826)`; `tsc -p
+apps/web/tsconfig.json --noEmit` exits 0; the 24 `TS2741` doubles over 14 spec
+files each gained one `verifyWebhook: () => false` line; ESLint reports 0 errors
+and prettier is clean.
+
 **Each pin bites.** Five mutations of the probe red exactly their own arms and
 nothing else:
 
@@ -182,6 +199,9 @@ nothing else:
   needs one line. The two adapters account for the other two errors while
   unimplemented (26 `TS2741` in total). This is the only ripple outside the
   lane's five production files.
+- **The ripple is discharged.** Those 24 doubles now carry
+  `verifyWebhook: () => false`; no shipped suite drives the member through a
+  double, so the constant is the honest answer for them.
 - **The `ses` (production) branch of the composition root was unpinned, and the
   gap was measured.** Every composition-root case in the unit file selected
   `MESSAGE_TRANSPORT=memory`; the Novu adapter was only ever built **directly**
