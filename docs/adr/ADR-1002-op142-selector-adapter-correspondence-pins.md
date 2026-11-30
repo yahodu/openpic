@@ -96,11 +96,17 @@ environment would have stubbed a value the validator refuses, reddening suites f
 a reason that is not their own. It now takes, per selector, the **last** non-memory
 value the declaration admits — default-first order, adapter-backed value last —
 which is byte-identical to the old literal for four selectors and moves
-`PAYMENT_PROVIDER` from `stripe` (which builds nothing) to `cashfree`. The rename
-therefore lands with no test edit, which is what the GREEN card requires.
+`PAYMENT_PROVIDER` from `stripe` (which builds nothing) to `cashfree`. The
+factory-derived fixtures therefore needed no edit. Two shipped specs still
+hard-coded a dropped literal **outside** `makeProductionEnv()` — `env.test.ts`
+asserted `"mongo"` and `message-transport-provider.test.ts` defaulted `"ses"` —
+and the TEST lane renamed them to `upstash` and `novu` in `b0643dc2`, before the
+GREEN. The "no test edit" property holds for the GREEN card; these two renames
+belong to the TEST lane.
 
-**D7 — the boot is pinned twice.** `getConfig()` under a _valid_ production
-environment with `PAYMENT_PROVIDER=stripe` must refuse naming `PAYMENT_PROVIDER`
+**D7 — the boot is pinned twice.** `getConfig()` under a production environment
+whose `PAYMENT_PROVIDER` the validator refuses (previously `stripe`, admitted
+without any adapter; now an unknown value) must refuse naming `PAYMENT_PROVIDER`
 (the "names no adapter" case), and `src/instrumentation.ts`'s `register()` must
 propagate that refusal, because that call is the only validation the production
 boot performs. Today the second case fails with `promise resolved "undefined"
@@ -192,9 +198,12 @@ cases that own that name:
 selectors` before any case runs.
 - The GREEN rename lands with **no test edit**: the correspondence cases follow
   the declaration, the credential rows follow the capability, and the production
-  fixture follows the declaration. That is the property the GREEN card's
-  "do not edit a test to make the suite green" instruction needs in order to be
-  satisfiable.
+  fixture follows the declaration. Two shipped specs outside the fixture
+  hard-coded a dropped value (`env.test.ts` `"mongo"`,
+  `message-transport-provider.test.ts` `"ses"`) and the TEST lane renamed both in
+  `b0643dc2` before the GREEN; the factory-derived fixtures needed no edit. The
+  property the GREEN card's "do not edit a test to make the suite green"
+  instruction needs is satisfied by the declaration.
 - A selector whose value names no adapter cannot be added quietly: it fails at
   the correspondence case, at the boot case, or both.
 - Not covered on purpose: the adapters' own behaviour (each adapter has its own
