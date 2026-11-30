@@ -376,3 +376,81 @@ reviewer's own re-measure at `origin/main` `38a1499b`, where the spec blob reads
 - **Hole (b) is documented scope, not a debt.** The two-hop probe — the barrel over `./probe-bridge`, which re-exports `./transports/probe-mid`, which re-exports `./transports/better-stack` — still reads `22 passed (22)`. The spec's own docblock (`apps/web/src/server/logging/facade-exports.test.ts`, the paragraph on the one-hop bound) records the residual and the reason: an unbounded walk over re-exports can cycle, and a bounded two-hop walk is a wider contract than ADR-0999 K1 asks for, so widening it needs an explicit depth bound and its own card. This is the documented scope of directions 6, 7 and 8, not a hole still owed.
 - **The gates at the measurement trunk.** At `38a1499b` the focused spec reads `22 passed (22)`, the `adr` guard filter reads `10 passed (10)` files and `396 passed (396)`, and `prettier --check` is clean on this record.
 - **The verdict.** `approved with findings`.
+
+### The dynamic-import bridge pin and the read-scope correction, as landed
+
+The residual direction 8 left open — a one-hop module that _loads_ the vendor module with an
+`import(…)` expression — was closed by TEST card `t_845adf90`, which landed as PR
+[#1024](https://github.com/yahodu/openpic-webapp/pull/1024), squash `43a7a82a`, head `c08b24b0`,
+under the title `test(logging): OP-142 pin the dynamic-import one-hop bridge and correct the
+read-scope claim`. Every figure below is a re-measure at that squash, the trunk this record lands
+on.
+
+- **The landing.** PR [#1024](https://github.com/yahodu/openpic-webapp/pull/1024): one path,
+  `apps/web/src/server/logging/facade-exports.test.ts`, at `+193/−8` (`git show --stat c08b24b0`),
+  tests only, no production code, no `eslint.config.mjs`, and no ADR number. Every removed line is a
+  ` *` docblock line, so no case body changed: 19 `it(`/`it.each` blocks at `38a1499b` and 25 at
+  `43a7a82a`, the six added blocks carrying ten cases.
+- **Direction 9 pins the expression form.** `dynamicImportSpecifiersOf` reads
+  `/\bimport\s*\(\s*["']([^"']+)["']\s*\)/g` over `withoutComments(source)`, and
+  `vendorModuleDynamicImportSpecifiersOf` / `vendorModuleDynamicImportBridgesOf` resolve each
+  specifier through the same `exportTargetPathsOf` that directions 7 and 8 use — so the relative,
+  alias and extensioned arms and the nested-directory reading are shared, not re-implemented. A
+  module is reported by its own specifier, never by its text, and a static `import` statement is not
+  reported twice: direction 8 owns it.
+- **The spec moved `22 → 32` cases.** Ten new cases in six new blocks: one on the real barrel
+  (`expect(specifiers.length).toBeGreaterThan(0)` plus the bridge scan), the basic bridge, the five
+  `it.each` shape rows (alias, `.js`, `.ts`, `.tsx`, call inside a function body), the nested
+  directory, the near-miss silence (a sibling, an aliased `types`, a `better-stack-options` prefix
+  sibling, `pino`, `@scope/pkg`) and the separation from direction 8.
+- **The hole, measured on both sides.** At `b493febc`, and again at `38a1499b`, a one-hop module
+  holding `export const vendor = await import("./transports/better-stack")` plus the barrel line
+  `export { vendor } from "./probe-bridge"` left the spec at `22 passed (22)` while
+  `typeof logging.vendor.betterStackTransport === "function"` and
+  `"betterStackTransport" in logging === false`. At `43a7a82a` the same probe reds
+  `1 failed | 31 passed (32)`, the assertion naming `[ './probe-bridge' ]` against `[]`; re-run
+  while this record was written, with the probe removed afterwards and the spec back at
+  `32 passed (32)`.
+- **The pin is load-bearing under mutation.** Short-circuiting
+  `vendorModuleDynamicImportBridgesOf` to `[]` reads `7 failed | 25 passed (32)` and names exactly
+  the basic bridge case, the five `it.each` rows and the nested-directory case. Removing the
+  `MODULE_EXTENSION` strip reds five: the three extensioned rows plus the direction-7 and
+  direction-8 `.js` rows, because the strip is shared.
+- **The read-scope claim was false, and is corrected.** Two docblock sentences said the spec "reads
+  exactly one file, the barrel it scans". An instrumented `readUtf8` logs five files at
+  `38a1499b` and at `43a7a82a`: `index.ts`, `transports/composite.ts`, `transports/memory.ts`,
+  `transports/stdout-json.ts`, `types.ts` — the barrel plus the one-hop modules it re-exports. Both
+  sentences are gone (grep `exactly one file` over the spec prints nothing) and the docblock now
+  reads "the files this spec reads are the barrel and the one-hop modules it re-exports, never the
+  tsconfig". The read count is a property of the barrel's re-export list, so it grows when the
+  barrel gains a one-hop module.
+- **Three residuals of direction 9, measured at `43a7a82a`, recorded and not asserted.** Each probe
+  adds one `probe-bridge.ts` beside the façade plus `export { vendor } from "./probe-bridge"` in
+  `index.ts`; the tree is restored after each (`git status --porcelain` prints nothing).
+  - A **no-substitution template literal**, ``await import(`./transports/better-stack`)``, is
+    statically resolvable ESM rather than a computed specifier, and reads `32 passed (32)`: a live
+    bridge with directions 1–9 green.
+  - The **two-argument / import-attributes form**,
+    `import("./transports/better-stack", { with: { type: "json" } })`, also reads `32 passed (32)`.
+  - A **string literal that only mentions the path**,
+    `export const note = 'see import("./transports/better-stack") for details';`, is _reported_:
+    `1 failed | 31 passed (32)` with `expected [ './probe-bridge' ] to deeply equal []`. That is
+    fail-closed — the same posture direction 7 takes for `export type` — so the reader is a regular
+    expression, not a parser, and its silence is not proof that no load exists. The spec's docblock
+    does not state the string-literal-only restriction (`grep -nE 'template|computed|string literal'`
+    over the spec prints nothing), although the implementer's handoff metadata claimed it did; the
+    scope is recorded here and the gap is closed by TEST card `t_be1d3245`.
+  - A **computed** specifier (``import(`./${name}`)``) stays out of scope by construction: the
+    resolved path is absent from the text.
+- **One-hop scope unchanged.** The two-hop chain still restores the factory at
+  `vendor.vendor.betterStackTransport` with no direction reporting it, and the type-only _name_
+  bridge at the barrel stays direction 4/5 territory. Direction 9 widens what counts as a load, not
+  how far the walk goes.
+- **The gates at the measurement trunk.** At `43a7a82a` the focused spec reads `32 passed (32)`, the
+  whole `unit` project reads `212 passed (212)` files with `3731 passed | 3 skipped (3734)`,
+  `tsc -p apps/web/tsconfig.json --noEmit` exits 0, `eslint` reports one pre-existing
+  `security/detect-non-literal-fs-filename` warning with delta 0, `readFileSync(` has one call site
+  in the spec, and `prettier --check` is clean on this record.
+- **The verdict.** `approved with findings`. Both findings are direction-9 coverage gaps — the
+  docblock scope sentence and the string-mention characterization — routed to TEST card
+  `t_be1d3245`; nothing in the landing is accepted behaviour.
