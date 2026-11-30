@@ -1,3 +1,9 @@
+## [1.91.0](https://github.com/yahodu/openpic-webapp/compare/v1.90.1...v1.91.0) (2026-11-30)
+
+### Features
+
+- **notifications:** OP-142 own webhook verification on the MessageTransport port ([#1002](https://github.com/yahodu/openpic-webapp/issues/1002)) ([4328bfe](https://github.com/yahodu/openpic-webapp/commit/4328bfe9c387ba02fecf9bb5072f7f27a699ecd2)), closes [#997](https://github.com/yahodu/openpic-webapp/issues/997) [#997](https://github.com/yahodu/openpic-webapp/issues/997) [#997](https://github.com/yahodu/openpic-webapp/issues/997) [#998](https://github.com/yahodu/openpic-webapp/issues/998) [#1000](https://github.com/yahodu/openpic-webapp/issues/1000) [#997](https://github.com/yahodu/openpic-webapp/issues/997)
+
 ## [1.90.1](https://github.com/yahodu/openpic-webapp/compare/v1.90.0...v1.90.1) (2026-11-30)
 
 ### Bug Fixes
