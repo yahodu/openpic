@@ -325,4 +325,46 @@ describe("getMessageTransport wires the configured signing secret into the adapt
     // Act / Assert
     expect(verify(transport, RAW_BODY, headers)).toBe(false);
   });
+
+  describe("when MESSAGE_TRANSPORT selects the production ses branch", () => {
+    /**
+     * A valid `ses` selection. The provider refuses to build the Novu adapter
+     * without a non-blank `NOVU_API_KEY`, so every case here must set one or the
+     * factory throws `ConfigError` before the assertion is reached.
+     */
+    const SES_SELECTION: EnvInput = {
+      MESSAGE_TRANSPORT: "ses",
+      NOVU_API_KEY,
+      NOVU_BASE_URL,
+    };
+
+    it("verifies a delivery signed with the configured NOVU_WEBHOOK_SECRET", async () => {
+      // Arrange — `ses` is the branch production runs, so the composition root
+      // itself — not the adapter — must read the vendor secret (ADR-1000 D5).
+      // An adapter built without it fails closed, and every production receipt
+      // answers `401 invalid_signature` while the suite stays green.
+      const transport = await loadSelectedTransport({
+        ...SES_SELECTION,
+        NOVU_WEBHOOK_SECRET: TEST_NOVU_WEBHOOK_SECRET,
+      });
+
+      // Act / Assert
+      expect(verify(transport, RAW_BODY, signedHeaders(RAW_BODY))).toBe(true);
+    });
+
+    it("refuses the empty-key signature when NOVU_WEBHOOK_SECRET is blank", async () => {
+      // Arrange — an unconfigured `ses` deployment must accept nothing, exactly
+      // as the memory branch does.
+      const transport = await loadSelectedTransport({ ...SES_SELECTION, NOVU_WEBHOOK_SECRET: "" });
+      const headers = makeNovuWebhookHeaders({
+        secret: "",
+        id: WEBHOOK_ID,
+        timestamp: secondsAgo(0),
+        rawBody: RAW_BODY,
+      });
+
+      // Act / Assert
+      expect(verify(transport, RAW_BODY, headers)).toBe(false);
+    });
+  });
 });
