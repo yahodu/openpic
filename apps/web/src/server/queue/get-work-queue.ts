@@ -9,8 +9,8 @@ import type { WorkQueue } from "@/server/queue/work-queue";
  *
  * `getWorkQueue()` maps the validated `QUEUE_PROVIDER` selection onto a
  * concrete {@link WorkQueue}, mirroring `getObjectStorage()` and
- * `getPaymentProvider()`: `memory` is the test/e2e adapter, any other selection
- * is the Upstash REST adapter built from `getQueueRuntimeConfig()` (which fails
+ * `getPaymentProvider()`: `memory` is the test/e2e adapter, `upstash` is the
+ * Upstash REST adapter built from `getQueueRuntimeConfig()` (which fails
  * closed when its credentials are missing).
  *
  * It is **memoized** for the same reason the object store is: a route enqueues

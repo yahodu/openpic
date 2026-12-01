@@ -57,12 +57,14 @@ import { MONGO_READY_HOOK_TIMEOUT_MS, createTestDb, setupMongoTestEnv } from "..
  * a `ConfigError` from an invalid production config. */
 function stubProductionEnv(): void {
   vi.stubEnv("APP_ENV", "production");
-  // Providers that are legal in production (no `memory`), per the env factory.
+  // Selector values mirror the production-legal set in `PROVIDER_SPECS`
+  // (ADR-0998 D2). They are inert here: this spec reads `getAppEnv()` only and
+  // never calls `getConfig()`, which is what validates them.
   vi.stubEnv("RATE_LIMIT_PROVIDER", "redis");
   vi.stubEnv("STORAGE_PROVIDER", "s3");
-  vi.stubEnv("QUEUE_PROVIDER", "mongo");
-  vi.stubEnv("PAYMENT_PROVIDER", "stripe");
-  vi.stubEnv("MESSAGE_TRANSPORT", "ses");
+  vi.stubEnv("QUEUE_PROVIDER", "upstash");
+  vi.stubEnv("PAYMENT_PROVIDER", "cashfree");
+  vi.stubEnv("MESSAGE_TRANSPORT", "novu");
   vi.stubEnv("TRUSTED_CLIENT_IP_HEADER", "x-real-ip");
 }
 

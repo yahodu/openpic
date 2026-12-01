@@ -95,8 +95,8 @@ URL. The full component map, sequence diagrams and state machines are in
 - **Billing** — plans catalogue, entitlements and usage counters, subscribe /
   upgrade / downgrade / cancel, add-ons, invoices, transactions, dunning and
   scheduled plan changes. Cashfree is implemented behind the payment port;
-  Stripe is reserved, and selecting `PAYMENT_PROVIDER=stripe` fails closed at
-  boot because no adapter exists.
+  `PAYMENT_PROVIDER` admits only `memory` and `cashfree`, so a value that names
+  no adapter (`stripe`) is refused by the boot validator.
 - **Events** — CRUD, archive, upload windows, public access links and QR codes,
   branding assets.
 - **Uploads and media** — multipart presigned uploads and upload sessions, batch

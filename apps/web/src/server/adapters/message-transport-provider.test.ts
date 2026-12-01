@@ -74,7 +74,7 @@ async function loadProvider(overrides: EnvInput): Promise<{
   readonly getMessageTransport: () => import("@/server/notifications/message-transport").MessageTransport;
   readonly ConfigError: new (keys: readonly string[]) => Error;
 }> {
-  const env = makeEnv({ APP_ENV: "development", MESSAGE_TRANSPORT: "ses", ...overrides });
+  const env = makeEnv({ APP_ENV: "development", MESSAGE_TRANSPORT: "novu", ...overrides });
   const clean = Object.fromEntries(
     Object.entries(env).filter((entry): entry is [string, string] => entry[1] !== undefined)
   );
