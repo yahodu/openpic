@@ -47,7 +47,7 @@ export interface NovuTransportOptions {
 /**
  * Timeout used when the application configuration is not available (e.g. a
  * bare unit/integration harness that never loads the environment). Mirrors the
- * `NOVU_TIMEOUT_MS` default so the adapter still behaves deterministically.
+ * `MESSAGE_TRANSPORT_TIMEOUT_MS` default so the adapter still behaves deterministically.
  */
 const FALLBACK_TIMEOUT_MS = 10_000;
 

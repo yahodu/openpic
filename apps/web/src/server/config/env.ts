@@ -26,8 +26,8 @@ const SECRET_MIN_LENGTH = 32;
 /** Default provider selection when the variable is absent. */
 const DEFAULT_PROVIDER = "memory";
 
-/** Default Novu request timeout (ms) when `NOVU_TIMEOUT_MS` is unset or invalid. */
-const DEFAULT_NOVU_TIMEOUT_MS = 10_000;
+/** Default Novu request timeout (ms) when `MESSAGE_TRANSPORT_TIMEOUT_MS` is unset or invalid. */
+const DEFAULT_MESSAGE_TRANSPORT_TIMEOUT_MS = 10_000;
 
 /** Public shape returned by `getConfig()`. */
 export interface AppConfig {
@@ -179,16 +179,18 @@ interface RawEnv {
   readonly LOG_TRANSPORTS: string | undefined;
   readonly LOG_PRETTY: string | undefined;
   readonly BETTERSTACK_SOURCE_TOKEN: string | undefined;
-  readonly BETTERSTACK_INGEST_HOST: string | undefined;
+  readonly LOG_INGEST_HOST: string | undefined;
   readonly RATE_LIMIT_PROVIDER: string | undefined;
-  readonly UPSTASH_REDIS_REST_URL: string | undefined;
-  readonly UPSTASH_REDIS_REST_TOKEN: string | undefined;
+  readonly RATE_LIMIT_UPSTASH_REST_URL: string | undefined;
+  readonly RATE_LIMIT_UPSTASH_REST_TOKEN: string | undefined;
+  readonly QUEUE_UPSTASH_REST_URL: string | undefined;
+  readonly QUEUE_UPSTASH_REST_TOKEN: string | undefined;
   readonly RATE_LIMIT_SALT: string | undefined;
   readonly STORAGE_PROVIDER: string | undefined;
   readonly QUEUE_PROVIDER: string | undefined;
   readonly PAYMENT_PROVIDER: string | undefined;
   readonly MESSAGE_TRANSPORT: string | undefined;
-  readonly NOVU_TIMEOUT_MS: string | undefined;
+  readonly MESSAGE_TRANSPORT_TIMEOUT_MS: string | undefined;
   readonly TRUSTED_CLIENT_IP_HEADER: string | undefined;
 }
 
@@ -221,16 +223,22 @@ const rawSchema = z.object({
   LOG_TRANSPORTS: optionalString,
   LOG_PRETTY: optionalString,
   BETTERSTACK_SOURCE_TOKEN: optionalString,
-  BETTERSTACK_INGEST_HOST: optionalString,
+  LOG_INGEST_HOST: optionalString,
   RATE_LIMIT_PROVIDER: optionalString,
-  UPSTASH_REDIS_REST_URL: optionalString,
-  UPSTASH_REDIS_REST_TOKEN: optionalString,
+  RATE_LIMIT_UPSTASH_REST_URL: optionalString,
+  RATE_LIMIT_UPSTASH_REST_TOKEN: optionalString,
   RATE_LIMIT_SALT: optionalString,
   STORAGE_PROVIDER: optionalString,
+  STORAGE_ENDPOINT: optionalString,
+  STORAGE_REGION: optionalString,
+  STORAGE_ACCESS_KEY_ID: optionalString,
+  STORAGE_SECRET_ACCESS_KEY: optionalString,
   QUEUE_PROVIDER: optionalString,
+  QUEUE_UPSTASH_REST_URL: optionalString,
+  QUEUE_UPSTASH_REST_TOKEN: optionalString,
   PAYMENT_PROVIDER: optionalString,
   MESSAGE_TRANSPORT: optionalString,
-  NOVU_TIMEOUT_MS: optionalString,
+  MESSAGE_TRANSPORT_TIMEOUT_MS: optionalString,
   TRUSTED_CLIENT_IP_HEADER: optionalString,
 });
 
@@ -364,14 +372,17 @@ const configSchema = rawSchema
       transport: {
         provider: provider("MESSAGE_TRANSPORT"),
         unsubscribeSigningSecret: raw.UNSUBSCRIBE_SIGNING_SECRET,
-        timeoutMs: positiveInteger(raw.NOVU_TIMEOUT_MS, DEFAULT_NOVU_TIMEOUT_MS),
+        timeoutMs: positiveInteger(
+          raw.MESSAGE_TRANSPORT_TIMEOUT_MS,
+          DEFAULT_MESSAGE_TRANSPORT_TIMEOUT_MS
+        ),
       },
       logging: {
         level: (raw.LOG_LEVEL ?? "info") as LogLevel,
         transports: raw.LOG_TRANSPORTS === undefined ? ["stdout"] : splitList(raw.LOG_TRANSPORTS),
         pretty: parseBoolean(raw.LOG_PRETTY, false),
         betterStackSourceToken: raw.BETTERSTACK_SOURCE_TOKEN,
-        betterStackIngestHost: raw.BETTERSTACK_INGEST_HOST,
+        betterStackIngestHost: raw.LOG_INGEST_HOST,
       },
       media: {
         signingSecretCurrent: raw.MEDIA_SIGNING_SECRET_CURRENT,
@@ -504,16 +515,16 @@ export function getNovuRuntimeConfig(): NovuRuntimeConfig {
  */
 export function getRateLimitConfig(): RateLimitRuntimeConfig {
   const provider = process.env.RATE_LIMIT_PROVIDER ?? DEFAULT_PROVIDER;
-  const upstashUrl = process.env.UPSTASH_REDIS_REST_URL;
-  const upstashToken = process.env.UPSTASH_REDIS_REST_TOKEN;
+  const upstashUrl = process.env.RATE_LIMIT_UPSTASH_REST_URL;
+  const upstashToken = process.env.RATE_LIMIT_UPSTASH_REST_TOKEN;
 
   if (provider === "redis") {
     const missing: string[] = [];
     if (upstashUrl === undefined || upstashUrl.trim() === "") {
-      missing.push("UPSTASH_REDIS_REST_URL");
+      missing.push("RATE_LIMIT_UPSTASH_REST_URL");
     }
     if (upstashToken === undefined || upstashToken.trim() === "") {
-      missing.push("UPSTASH_REDIS_REST_TOKEN");
+      missing.push("RATE_LIMIT_UPSTASH_REST_TOKEN");
     }
     if (missing.length > 0) {
       throw new ConfigError(missing);
@@ -561,7 +572,7 @@ export interface PaymentsRuntimeConfig {
  * Kept outside the frozen {@link AppConfig} shape because it is operational
  * wiring (a vendor endpoint, region, an access-key pair and the deployment's
  * physical bucket names) rather than a deploy contract. When `s3` is
- * selected this accessor is the single place the `R2_*` names are read from
+ * selected this accessor is the single place the `STORAGE_*` names are read from
  * the environment; any missing/blank name is refused with a `ConfigError`
  * listing only those names (mirroring `getPaymentsRuntimeConfig`).
  */
@@ -589,7 +600,8 @@ export interface StorageRuntimeConfig {
  * Read the object-storage runtime wiring from the environment.
  *
  * @returns The R2 wiring when `STORAGE_PROVIDER=s3` (otherwise `null`).
- * @throws {ConfigError} When `s3` is selected and one of the `R2_*` names is
+ * @throws {ConfigError} When `s3` is selected and one of the `STORAGE_*` or
+ *   `R2_BUCKET_*` names is
  *   unset or blank. Only the key names are reported.
  */
 export function getStorageRuntimeConfig(): StorageRuntimeConfig {
@@ -599,10 +611,10 @@ export function getStorageRuntimeConfig(): StorageRuntimeConfig {
   }
 
   const required = (key: string): string => process.env[key]?.trim() ?? "";
-  const endpoint = required("R2_ENDPOINT");
-  const region = required("R2_REGION");
-  const accessKeyId = required("R2_ACCESS_KEY_ID");
-  const secretAccessKey = required("R2_SECRET_ACCESS_KEY");
+  const endpoint = required("STORAGE_ENDPOINT");
+  const region = required("STORAGE_REGION");
+  const accessKeyId = required("STORAGE_ACCESS_KEY_ID");
+  const secretAccessKey = required("STORAGE_SECRET_ACCESS_KEY");
   const buckets: Record<string, string> = {
     originals: required("R2_BUCKET_ORIGINALS"),
     thumbnails: required("R2_BUCKET_THUMBNAILS"),
@@ -612,10 +624,10 @@ export function getStorageRuntimeConfig(): StorageRuntimeConfig {
 
   const missing: string[] = [];
   for (const [key, value] of [
-    ["R2_ENDPOINT", endpoint],
-    ["R2_REGION", region],
-    ["R2_ACCESS_KEY_ID", accessKeyId],
-    ["R2_SECRET_ACCESS_KEY", secretAccessKey],
+    ["STORAGE_ENDPOINT", endpoint],
+    ["STORAGE_REGION", region],
+    ["STORAGE_ACCESS_KEY_ID", accessKeyId],
+    ["STORAGE_SECRET_ACCESS_KEY", secretAccessKey],
     ["R2_BUCKET_ORIGINALS", buckets.originals],
     ["R2_BUCKET_THUMBNAILS", buckets.thumbnails],
     ["R2_BUCKET_EXPORTS", buckets.exports],
@@ -642,7 +654,7 @@ export function getStorageRuntimeConfig(): StorageRuntimeConfig {
  *
  * @returns The provider selection and, for a non-memory provider, the Upstash
  *   credentials (always present on that arm).
- * @throws {ConfigError} Naming the missing `UPSTASH_*` variables.
+ * @throws {ConfigError} Naming the missing `QUEUE_UPSTASH_*` variables.
  */
 export type QueueRuntimeConfig =
   | { readonly provider: "memory" }
@@ -655,12 +667,12 @@ export function getQueueRuntimeConfig(): QueueRuntimeConfig {
     return { provider };
   }
 
-  const upstashUrl = process.env.UPSTASH_REDIS_REST_URL?.trim();
-  const upstashToken = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  const upstashUrl = process.env.QUEUE_UPSTASH_REST_URL?.trim();
+  const upstashToken = process.env.QUEUE_UPSTASH_REST_TOKEN?.trim();
   if (!upstashUrl || !upstashToken) {
     throw new ConfigError([
-      ...(upstashUrl ? [] : ["UPSTASH_REDIS_REST_URL"]),
-      ...(upstashToken ? [] : ["UPSTASH_REDIS_REST_TOKEN"]),
+      ...(upstashUrl ? [] : ["QUEUE_UPSTASH_REST_URL"]),
+      ...(upstashToken ? [] : ["QUEUE_UPSTASH_REST_TOKEN"]),
     ]);
   }
   return { provider, upstashUrl, upstashToken };
