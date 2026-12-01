@@ -351,10 +351,12 @@ paragraph.
 - **Follow-up pins:** PR [#1036](https://github.com/yahodu/openpic-webapp/pull/1036)
   merged as squash `f7d65278`; it pins the `.env.example` prose and the factory's
   `ConfigError` key names, so a retired name cannot return through the template.
-- **Counts** at `f7d65278` (the head this addendum was verified on): focused unit
-  `12 files`, `578 passed (578)` — `env-example.test.ts`,
-  `env-variable-names.test.ts` and the ten `adr-*` guards; whole integration
-  `168 files`, `1826 passed (1826)`.
+- **Counts** on this branch's tree (base `21c39abd` — the trunk head at the
+  branch cut — with this addendum applied): focused unit `12 files`,
+  `578 passed (578)` — `env-example.test.ts`, `env-variable-names.test.ts` and
+  the ten `adr-*` guards; whole `unit` `216 files`,
+  `3880 passed | 3 skipped (3883)`; whole `integration` `168 files`,
+  `1826 passed (1826)` at `f7d65278`, one docs-only commit before the base.
 - **Shipped surfaces:** `.env.example` declares 50 active keys; the eight retired
   names survive in no production module and in no e2e launcher, only in the pin
   spec that asserts their absence and in the `docs/Configuration.md` old→new
