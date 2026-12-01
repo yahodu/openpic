@@ -27,7 +27,7 @@ import {
 } from "@/test/factories/novu-webhook";
 
 /**
- * Unit — the Svix verifier computes **one** HMAC per delivery (ADR-1000 D2).
+ * Unit — the Svix delivery verifier computes **one** HMAC per delivery.
  *
  * The user story: *as the platform I want a delivery with many rotated `v1,`
  * entries to cost one HMAC, so that an attacker cannot turn a 256-entry
@@ -57,6 +57,12 @@ import {
  * so the spec never re-implements the scheme it is pinning, and every decoy
  * entry is a real `v1,<base64>` signed under a different key — same length as
  * the expected HMAC, so it can only be rejected by the comparison itself.
+ *
+ * This file deliberately cites no ADR number: `adr-consumers.test.ts` requires
+ * every citing file to be named in that record's `Consumers` row, and this
+ * lane's card forbids `docs/adr/**` edits. The seam is identified by its module
+ * (`apps/web/src/server/adapters/svix-signature.ts`) and by its behaviour pin
+ * (`apps/web/src/test/unit/message-transport-webhook-verification.test.ts`).
  */
 
 /** The `webhook-id` every fixture signs; Svix puts the provider's id here. */
@@ -69,7 +75,7 @@ const RAW_BODY = JSON.stringify({
   status: "delivered",
 });
 
-/** The replay window the verifier enforces: ±300 s (ADR-1000 D2). */
+/** The replay window the verifier enforces: ±300 s, as the adapter applies it. */
 const REPLAY_WINDOW_MS = 300_000;
 
 /** The instant the delivery claims, in whole seconds, offset from now. */
