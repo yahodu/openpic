@@ -51,7 +51,7 @@ import { makeEnv, makeProductionEnv, type EnvInput } from "../../test/factories/
  *   QUEUE_PROVIDER               memory | upstash          (default memory)
  *   PAYMENT_PROVIDER             memory | cashfree         (default memory)
  *   MESSAGE_TRANSPORT            memory | novu             (default memory)
- *   NOVU_TIMEOUT_MS              positive integer ms       (default 10000)
+ *   MESSAGE_TRANSPORT_TIMEOUT_MS positive integer ms       (default 10000)
  *   TRUSTED_CLIENT_IP_HEADER     trusted edge header name; REQUIRED in
  *                                production (unset/blank refused — OP-85
  *                                follow-up, ADR-0032)
@@ -475,21 +475,23 @@ describe("getConfig — production requires TRUSTED_CLIENT_IP_HEADER (ADR-0032)"
   });
 });
 
-describe("getConfig — Novu transport timeout (OP-92, ADR-0074)", () => {
-  it("defaults transport.timeoutMs to 10000 when NOVU_TIMEOUT_MS is unset", async () => {
-    const { getConfig } = await loadEnvConfig(makeEnv({ NOVU_TIMEOUT_MS: undefined }));
+describe("getConfig — message transport timeout (OP-92, ADR-0074)", () => {
+  it("defaults transport.timeoutMs to 10000 when MESSAGE_TRANSPORT_TIMEOUT_MS is unset", async () => {
+    const { getConfig } = await loadEnvConfig(makeEnv({ MESSAGE_TRANSPORT_TIMEOUT_MS: undefined }));
 
     expect(getConfig().transport.timeoutMs).toBe(10_000);
   });
 
-  it("coerces NOVU_TIMEOUT_MS into the transport timeout in milliseconds", async () => {
-    const { getConfig } = await loadEnvConfig(makeEnv({ NOVU_TIMEOUT_MS: "2500" }));
+  it("coerces MESSAGE_TRANSPORT_TIMEOUT_MS into the transport timeout in milliseconds", async () => {
+    const { getConfig } = await loadEnvConfig(makeEnv({ MESSAGE_TRANSPORT_TIMEOUT_MS: "2500" }));
 
     expect(getConfig().transport.timeoutMs).toBe(2500);
   });
 
-  it("falls back to the 10000 ms default for a non-positive or non-numeric NOVU_TIMEOUT_MS", async () => {
-    const { getConfig } = await loadEnvConfig(makeEnv({ NOVU_TIMEOUT_MS: "not-a-number" }));
+  it("falls back to the 10000 ms default for a non-positive or non-numeric MESSAGE_TRANSPORT_TIMEOUT_MS", async () => {
+    const { getConfig } = await loadEnvConfig(
+      makeEnv({ MESSAGE_TRANSPORT_TIMEOUT_MS: "not-a-number" })
+    );
 
     expect(getConfig().transport.timeoutMs).toBe(10_000);
   });

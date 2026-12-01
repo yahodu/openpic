@@ -75,7 +75,7 @@ public, not secrets — never reuse them in staging or production.
 | `LOG_TRANSPORTS`           | `stdout`                          | Comma-separated: `stdout`, `betterstack`.                |
 | `LOG_PRETTY`               | `false`                           | `true` pretty-prints (development only).                 |
 | `BETTERSTACK_SOURCE_TOKEN` | —                                 | Required when `LOG_TRANSPORTS` includes `betterstack`.   |
-| `BETTERSTACK_INGEST_HOST`  | `https://in.logs.betterstack.com` | Ingest endpoint.                                         |
+| `LOG_INGEST_HOST`          | `https://in.logs.betterstack.com` | Ingest endpoint.                                         |
 
 ## Provider selection
 
@@ -84,13 +84,13 @@ and every route works with no vendor account. Select a real backend with the
 variable below; the deployment then **fails closed** if that backend's
 credentials are missing or blank.
 
-| Variable              | Local value | Allowed values        | Credentials required with a non-memory value                                                                                                                     |
-| --------------------- | ----------- | --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `RATE_LIMIT_PROVIDER` | `memory`    | `memory` / `redis`    | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`                                                                                                             |
-| `STORAGE_PROVIDER`    | `memory`    | `memory` / `s3`       | `R2_ENDPOINT`, `R2_REGION`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_ORIGINALS`, `R2_BUCKET_THUMBNAILS`, `R2_BUCKET_EXPORTS`, `R2_BUCKET_BRANDING` |
-| `QUEUE_PROVIDER`      | `memory`    | `memory` / `upstash`  | `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`                                                                                                             |
-| `PAYMENT_PROVIDER`    | `memory`    | `memory` / `cashfree` | `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_API_VERSION`, `CASHFREE_WEBHOOK_SECRET` (the four `CASHFREE_*` values below).                          |
-| `MESSAGE_TRANSPORT`   | `memory`    | `memory` / `novu`     | `NOVU_API_KEY`                                                                                                                                                   |
+| Variable              | Local value | Allowed values        | Credentials required with a non-memory value                                                                                                                                         |
+| --------------------- | ----------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `RATE_LIMIT_PROVIDER` | `memory`    | `memory` / `redis`    | `RATE_LIMIT_UPSTASH_REST_URL`, `RATE_LIMIT_UPSTASH_REST_TOKEN`                                                                                                                       |
+| `STORAGE_PROVIDER`    | `memory`    | `memory` / `s3`       | `STORAGE_ENDPOINT`, `STORAGE_REGION`, `STORAGE_ACCESS_KEY_ID`, `STORAGE_SECRET_ACCESS_KEY`, `R2_BUCKET_ORIGINALS`, `R2_BUCKET_THUMBNAILS`, `R2_BUCKET_EXPORTS`, `R2_BUCKET_BRANDING` |
+| `QUEUE_PROVIDER`      | `memory`    | `memory` / `upstash`  | `QUEUE_UPSTASH_REST_URL`, `QUEUE_UPSTASH_REST_TOKEN`                                                                                                                                 |
+| `PAYMENT_PROVIDER`    | `memory`    | `memory` / `cashfree` | `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_API_VERSION`, `CASHFREE_WEBHOOK_SECRET` (the four `CASHFREE_*` values below).                                              |
+| `MESSAGE_TRANSPORT`   | `memory`    | `memory` / `novu`     | `NOVU_API_KEY`                                                                                                                                                                       |
 
 In `production` a `memory` selection is refused for all five: a production
 deployment must name a real backend.
@@ -103,35 +103,58 @@ transport and `cashfree` builds the Cashfree adapter, while a value that named n
 adapter (`stripe`) is not an admitted value at all — `getConfig()` refuses it at
 boot. `redis` builds the Upstash REST limiter and `s3` an S3-protocol client, each
 naming the protocol its adapter speaks. `STORAGE_PROVIDER=s3` therefore takes
-that store's endpoint, region and access-key pair under the `R2_*` names below:
-they are the S3 properties under a provider's name, and moving to another
-S3-compatible store is a config change (any provider's values) rather than a code
-change.
+that store's endpoint, region and access-key pair under the `STORAGE_*` names
+below: they are the S3 properties under the capability's name, and moving to
+another S3-compatible store is a config change (any provider's values) rather
+than a code change. Only the bucket names keep the vendor prefix: a bucket is the
+deployment's own physical resource.
 
 ### Provider credentials
 
-| Variable                   | Notes                                                                                                                                             |
-| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `UPSTASH_REDIS_REST_URL`   | Upstash REST URL. Used by `redis` rate limiting and by a non-`memory` queue.                                                                      |
-| `UPSTASH_REDIS_REST_TOKEN` | Upstash REST token, same two consumers.                                                                                                           |
-| `RATE_LIMIT_SALT`          | Salt mixed into hashed rate-limit identities. Defaults to a development constant; set a strong value in production.                               |
-| `R2_ENDPOINT`              | S3-compatible endpoint (Cloudflare R2 or any S3 API).                                                                                             |
-| `R2_REGION`                | Bucket region (`auto` on R2).                                                                                                                     |
-| `R2_ACCESS_KEY_ID`         | Access key id.                                                                                                                                    |
-| `R2_SECRET_ACCESS_KEY`     | Secret access key.                                                                                                                                |
-| `R2_BUCKET_ORIGINALS`      | Bucket for uploaded originals.                                                                                                                    |
-| `R2_BUCKET_THUMBNAILS`     | Bucket for derivatives.                                                                                                                           |
-| `R2_BUCKET_EXPORTS`        | Bucket for generated exports.                                                                                                                     |
-| `R2_BUCKET_BRANDING`       | Bucket for branding assets.                                                                                                                       |
-| `CASHFREE_CLIENT_ID`       | Cashfree client id.                                                                                                                               |
-| `CASHFREE_CLIENT_SECRET`   | Cashfree client secret.                                                                                                                           |
-| `CASHFREE_API_VERSION`     | Cashfree API version sent as the pinned `x-api-version` header.                                                                                   |
-| `CASHFREE_WEBHOOK_SECRET`  | Verifies Cashfree webhook signatures.                                                                                                             |
-| `CASHFREE_LIVE_PLAN_ID`    | Only for the `CASHFREE_LIVE_TEST=1`-gated sandbox contract test (OP-105, ADR-0382). The runtime never reads it.                                   |
-| `NOVU_BASE_URL`            | Novu API origin. Defaults to `https://api.novu.co`.                                                                                               |
-| `NOVU_API_KEY`             | Novu API key for the transport adapter and the `pnpm novu:*` scripts.                                                                             |
-| `NOVU_WEBHOOK_SECRET`      | Svix signing secret for `POST /api/v1/webhooks/novu`. Blank refuses every receipt (fail-closed), so set it wherever message receipts are enabled. |
-| `NOVU_TIMEOUT_MS`          | Novu request timeout. Defaults to `10000`.                                                                                                        |
+| Variable                        | Notes                                                                                                                                             |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `RATE_LIMIT_UPSTASH_REST_URL`   | Upstash REST URL. Used only by `redis` rate limiting.                                                                                             |
+| `RATE_LIMIT_UPSTASH_REST_TOKEN` | Upstash REST token. Used only by `redis` rate limiting.                                                                                           |
+| `QUEUE_UPSTASH_REST_URL`        | Upstash REST URL. Used only by a non-`memory` queue.                                                                                              |
+| `QUEUE_UPSTASH_REST_TOKEN`      | Upstash REST token. Used only by a non-`memory` queue.                                                                                            |
+| `RATE_LIMIT_SALT`               | Salt mixed into hashed rate-limit identities. Defaults to a development constant; set a strong value in production.                               |
+| `STORAGE_ENDPOINT`              | S3-compatible endpoint (Cloudflare R2 or any S3 API).                                                                                             |
+| `STORAGE_REGION`                | Bucket region (`auto` on R2).                                                                                                                     |
+| `STORAGE_ACCESS_KEY_ID`         | Access key id.                                                                                                                                    |
+| `STORAGE_SECRET_ACCESS_KEY`     | Secret access key.                                                                                                                                |
+| `R2_BUCKET_ORIGINALS`           | Bucket for uploaded originals.                                                                                                                    |
+| `R2_BUCKET_THUMBNAILS`          | Bucket for derivatives.                                                                                                                           |
+| `R2_BUCKET_EXPORTS`             | Bucket for generated exports.                                                                                                                     |
+| `R2_BUCKET_BRANDING`            | Bucket for branding assets.                                                                                                                       |
+| `CASHFREE_CLIENT_ID`            | Cashfree client id.                                                                                                                               |
+| `CASHFREE_CLIENT_SECRET`        | Cashfree client secret.                                                                                                                           |
+| `CASHFREE_API_VERSION`          | Cashfree API version sent as the pinned `x-api-version` header.                                                                                   |
+| `CASHFREE_WEBHOOK_SECRET`       | Verifies Cashfree webhook signatures.                                                                                                             |
+| `CASHFREE_LIVE_PLAN_ID`         | Only for the `CASHFREE_LIVE_TEST=1`-gated sandbox contract test (OP-105, ADR-0382). The runtime never reads it.                                   |
+| `NOVU_BASE_URL`                 | Novu API origin. Defaults to `https://api.novu.co`.                                                                                               |
+| `NOVU_API_KEY`                  | Novu API key for the transport adapter and the `pnpm novu:*` scripts.                                                                             |
+| `NOVU_WEBHOOK_SECRET`           | Svix signing secret for `POST /api/v1/webhooks/novu`. Blank refuses every receipt (fail-closed), so set it wherever message receipts are enabled. |
+| `MESSAGE_TRANSPORT_TIMEOUT_MS`  | Message transport request timeout. Defaults to `10000`.                                                                                           |
+
+## Renamed in this release
+
+The operator-facing keys now name the capability rather than the vendor that
+implements it, and each Redis capability owns its own credential pair. There is
+**no compatibility alias**: a process that still sets a retired name is refused
+exactly as if it had set nothing, so move to the new names before deploying.
+
+| Variable                        | Renamed from (retired, no alias) |
+| ------------------------------- | -------------------------------- |
+| `STORAGE_ENDPOINT`              | R2_ENDPOINT                      |
+| `STORAGE_REGION`                | R2_REGION                        |
+| `STORAGE_ACCESS_KEY_ID`         | R2_ACCESS_KEY_ID                 |
+| `STORAGE_SECRET_ACCESS_KEY`     | R2_SECRET_ACCESS_KEY             |
+| `MESSAGE_TRANSPORT_TIMEOUT_MS`  | NOVU_TIMEOUT_MS                  |
+| `LOG_INGEST_HOST`               | BETTERSTACK_INGEST_HOST          |
+| `RATE_LIMIT_UPSTASH_REST_URL`   | UPSTASH_REDIS_REST_URL           |
+| `RATE_LIMIT_UPSTASH_REST_TOKEN` | UPSTASH_REDIS_REST_TOKEN         |
+| `QUEUE_UPSTASH_REST_URL`        | UPSTASH_REDIS_REST_URL           |
+| `QUEUE_UPSTASH_REST_TOKEN`      | UPSTASH_REDIS_REST_TOKEN         |
 
 ## Test and e2e processes
 

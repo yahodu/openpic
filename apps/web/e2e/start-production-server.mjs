@@ -35,8 +35,10 @@ process.env.MEDIA_SIGNING_SECRET_CURRENT = throwawaySecret();
 
 // Non-memory providers (production rejects `memory`).
 process.env.RATE_LIMIT_PROVIDER = "redis";
-process.env.UPSTASH_REDIS_REST_URL = "https://dummy.upstash.io";
-process.env.UPSTASH_REDIS_REST_TOKEN = "dummy-token";
+process.env.RATE_LIMIT_UPSTASH_REST_URL = "https://dummy.upstash.io";
+process.env.RATE_LIMIT_UPSTASH_REST_TOKEN = "dummy-token";
+process.env.QUEUE_UPSTASH_REST_URL = "https://dummy.upstash.io";
+process.env.QUEUE_UPSTASH_REST_TOKEN = "dummy-token";
 process.env.STORAGE_PROVIDER = "s3";
 process.env.QUEUE_PROVIDER = "upstash";
 process.env.PAYMENT_PROVIDER = "cashfree";

@@ -8,7 +8,7 @@ import type { RateLimiter } from "./evaluate";
  * Build the process rate limiter from the environment.
  *
  * The provider is data (`RATE_LIMIT_PROVIDER`): `redis` builds the Upstash
- * adapter from `UPSTASH_REDIS_REST_URL`/`_TOKEN`, anything else (the default
+ * adapter from `RATE_LIMIT_UPSTASH_REST_URL`/`_TOKEN`, anything else (the default
  * outside production) builds the in-process memory adapter. Selecting `redis`
  * without credentials fails closed (`ConfigError`) — it must never silently
  * degrade to the per-process memory limiter. The result is memoised so counters
@@ -37,7 +37,7 @@ export function createRateLimiter(): RateLimiter {
       // `getRateLimitConfig` already rejects a redis provider without
       // credentials; this guard narrows the optional type without a non-null
       // assertion and keeps the factory fail-closed on its own.
-      throw new ConfigError(["UPSTASH_REDIS_REST_URL", "UPSTASH_REDIS_REST_TOKEN"]);
+      throw new ConfigError(["RATE_LIMIT_UPSTASH_REST_URL", "RATE_LIMIT_UPSTASH_REST_TOKEN"]);
     }
     singleton = upstashRateLimiter({ url, token });
   } else {
