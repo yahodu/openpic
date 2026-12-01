@@ -97,9 +97,13 @@ Cashfree adapter needs `CASHFREE_*` runtime wiring that does not exist yet, so a
 provider that cannot be built must not be constructed — the deploy posture of
 `getRateLimitConfig()` (refuses `redis` without Upstash credentials) and
 `getMessageTransport()` (refuses a non-memory transport without a
-`NOVU_API_KEY`). **OP-107 owns the production wiring**, including whether
-`PAYMENT_PROVIDER=stripe` (the value `e2e/start-production-server.mjs` sets)
-ever builds anything.
+`NOVU_API_KEY`). **OP-107 owns the production wiring**, including whether a
+non-`memory` selection (then `PAYMENT_PROVIDER=stripe`) ever builds anything.
+`stripe` was removed, not renamed: ADR-0998 D2 (PR
+[#997](https://github.com/yahodu/openpic-webapp/pull/997)) dropped it because it
+built no adapter, so `PAYMENT_PROVIDER` now admits `memory | cashfree`
+(`apps/web/src/server/config/env.ts:152`, `docs/Configuration.md:92`), and
+`apps/web/e2e/start-production-server.mjs:44` sets `cashfree`.
 
 The production refusal the card cares about is by construction: the selector
 cannot bypass the validator, so no `process.env`-reading implementation can
@@ -132,8 +136,10 @@ not a reason to relax the gate.
 
 ### Open items (unchanged from ADR-0383)
 
-- A non-memory selection outside production (`PAYMENT_PROVIDER=stripe`) fails
-  closed here; OP-107 owns the production wiring that replaces the throw.
+- A non-memory selection outside production (written `PAYMENT_PROVIDER=stripe`
+  then; ADR-0998 D2 removed it, leaving `memory | cashfree` —
+  `apps/web/src/server/config/env.ts:152`) fails closed here; OP-107 owns the
+  production wiring that replaces the throw.
 - How the e2e process learns `MEMORY_PAYMENT_WEBHOOK_SECRET` (a shared import,
   or an env key threaded through `config/env.ts` + `playwright.config.ts`) is
   OP-108's call. The constant is exported for that to be a one-line import.
@@ -235,3 +241,29 @@ carded, because both are the intended house style rather than defects: `§1`'s
 `chargeOnce` keys idempotency on the caller's `idempotencyKey` alone, and
 `fetchStatus`/`normalizeStatus` return shared table objects, matching
 `createCashfreeProvider`'s existing style.
+
+## Record correction — 2026-12-01 (docs only)
+
+Appended on card `t_757354ab`, the follow-up of card `t_cabb48ad` whose sweep of
+`docs/adr/` corrected six records in PR
+[#1037](https://github.com/yahodu/openpic-webapp/pull/1037) and found two more
+present-tense spellings of the same class here: §4's "including whether
+`PAYMENT_PROVIDER=stripe` (the value `e2e/start-production-server.mjs` sets)"
+and §"Open items (unchanged from ADR-0383)"'s parenthetical naming
+`PAYMENT_PROVIDER=stripe` as the non-memory selection. ADR-0998 D2 (PR
+[#997](https://github.com/yahodu/openpic-webapp/pull/997)) **removed** `stripe`
+from `PAYMENT_PROVIDER` because it built no adapter — dropped, not renamed — so
+both spellings are stamped as the value admitted then, the current admission is
+restated, and the e2e claim is corrected: `e2e/start-production-server.mjs:44`
+sets `cashfree`. Nothing else in this record is changed: its decisions, measured
+heads and history stand as written, no ADR number is consumed and the
+`docs/adr/README.md` row is byte-identical.
+
+Re-measured at the branch cut on the trunk this correction lands on
+(`668157b8`), never copied from the card.
+`apps/web/src/server/config/env.ts:152` carries
+`{ key: "PAYMENT_PROVIDER", values: ["memory", "cashfree"] }` inside
+`PROVIDER_SPECS` (`:148`-`:154`), `docs/Configuration.md:92` lists `memory` /
+`cashfree`, and `apps/web/e2e/start-production-server.mjs:44` sets
+`PAYMENT_PROVIDER = "cashfree"`. The ten `adr-*` guards and `prettier --check`
+are clean on this head, and no file outside `docs/adr/` is touched.
