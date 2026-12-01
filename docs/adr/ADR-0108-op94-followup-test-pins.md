@@ -31,11 +31,18 @@ no live network) imports a fresh copy of the factory under a replaced
 `process.env` (mirroring `config/env.test.ts`, whose "parse once" cache would
 otherwise leak between selections).
 
-- **U1 (green).** With `MESSAGE_TRANSPORT=ses` (the only legal non-memory value
-  — `config/env.ts` `PROVIDER_SPECS` accepts `memory | ses`; `novu` is **not** a
-  valid selector) and `NOVU_API_KEY` set, the returned transport POSTs the
-  trigger to `<NOVU_BASE_URL>/v1/events/trigger` with `ApiKey <key>` and returns
-  the provider receipt. This is the branch ADR-0106 left unexecuted.
+- **U1 (green).** With `MESSAGE_TRANSPORT=ses` — the only legal non-memory value
+  then admitted (`config/env.ts` `PROVIDER_SPECS` accepted `memory | ses`;
+  ADR-0998 D2, PR [#997](https://github.com/yahodu/openpic-webapp/pull/997),
+  squash `1d45e4b5`, has since renamed that value to `novu`) — and
+  `NOVU_API_KEY` set, the returned transport POSTs the trigger to
+  `<NOVU_BASE_URL>/v1/events/trigger` with `ApiKey <key>` and returns the
+  provider receipt. This is the branch ADR-0106 left unexecuted. The
+  non-memory value admitted today is **`novu`**: `getConfig()` accepts `memory`
+  and `novu` for `MESSAGE_TRANSPORT`
+  (`apps/web/src/server/config/env.ts:153`) and refuses `ses`, and
+  `docs/Configuration.md:93` lists `NOVU_API_KEY` against that pair (§Record
+  correction).
 
 - **U2 (intended RED).** With a non-memory provider selected and `NOVU_API_KEY`
   unset **or** blank, the factory must **fail closed at selection time**: it
@@ -125,3 +132,37 @@ fan-out, the transport service, the recipient repo and the logger, and pins:
   implementation-detail assertion. The lazy-evaluation behaviour (the fan-out
   module is not evaluated at `fan-out-trigger` import time, only when the
   trigger runs) is the observable contract and is what is pinned.
+
+## Record correction — 2026-12-01 (docs only)
+
+Appended on card `t_ce4c36a7` (follow-up of `t_d2e5dcae`), which found this
+drift in its review of PR
+[#1034](https://github.com/yahodu/openpic-webapp/pull/1034) (squash
+`357c9be2`). ADR-0998 D2 (PR
+[#997](https://github.com/yahodu/openpic-webapp/pull/997), squash `1d45e4b5`)
+renamed the `MESSAGE_TRANSPORT` selector value `ses` → `novu`, so §Decision 1's
+U1 parenthetical had it backwards: it named `memory | ses` as the admitted pair
+and `novu` as **not** a valid selector. U1 is corrected in place — `ses` is
+stamped as the value then admitted and the current pair is `memory | novu`.
+U1/U2's substance and the measured implementation head `49126f4` are history
+and are unchanged.
+
+Every figure below is measured on `origin/main` `357c9be2`, not copied from the
+card:
+
+- `apps/web/src/server/config/env.ts:153` carries
+  `{ key: "MESSAGE_TRANSPORT", values: ["memory", "novu"] }` inside
+  `PROVIDER_SPECS` (`:148-154`).
+- `docs/Configuration.md:93` lists `memory` / `novu` against `NOVU_API_KEY`.
+- At the pinned head `49126f4` the same `env.ts:153` line read
+  `values: ["memory", "ses"]`, so the record's `ses` spelling was right for the
+  tree it measured.
+- The pin was added by `f16e26d4` selecting `ses`, and the same squash
+  `1d45e4b5` moved that one line to `novu`
+  (`apps/web/src/server/adapters/message-transport-provider.test.ts:77`); its
+  docblock now states `MESSAGE_TRANSPORT` accepts only `memory | novu`.
+
+No ADR number is consumed, the `docs/adr/README.md` row for `0108` is unchanged,
+and no file under `apps/web/src/**` is touched — the pins are landed and green,
+so this is documentation only. The ten `adr-*` guards read `396 passed (396)`
+at `357c9be2`, and this correction leaves them at that count.
