@@ -9,7 +9,8 @@ import {
 
 /**
  * Unit / characterization — the two `POST /api/v1/webhooks/novu` refusals the
- * verification port seam moved (ADR-0998 D5, recorded here as ADR-1000).
+ * verification port seam moved (OP-142, contract §10.1: the vendor wire scheme
+ * belongs to the `MessageTransport` adapter, not to the route handler).
  *
  * Both pins are **green on arrival**: they describe the route as the seam left
  * it and exist so a later change is visible, not to drive new production code.
@@ -27,7 +28,8 @@ import {
  *      `getNotificationTransport()`, so the **outbound** adapter must be
  *      constructible first; the composition root refuses `ses` without an API
  *      key (`ConfigError(["NOVU_API_KEY"])`) and the pipeline answers `500`.
- *      That is the accepted cost of ADR-0998 D5, and this pin keeps it honest.
+ *      That is the accepted cost of owning verification on the port, and this
+ *      pin keeps it honest.
  *
  * Neither corner reaches Mongo: both are refused before the inbox write, so the
  * suite needs no database and no server.
@@ -149,8 +151,8 @@ describe("POST /api/v1/webhooks/novu — the verification seam's moved refusals"
       headers
     );
 
-    // Assert — ADR-0998 D5's accepted cost: inbound verification needs a
-    // constructible outbound adapter, so a missing key surfaces as 500.
+    // Assert — owning verification on the port makes the outbound adapter part
+    // of the inbound path, so a missing key surfaces as 500.
     expect(response.status).toBe(500);
     expect(await errorCodeOf(response)).toBe("internal_error");
   });
