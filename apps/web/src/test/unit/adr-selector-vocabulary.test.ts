@@ -1105,6 +1105,63 @@ describe("checkSelectorVocabulary — a cue that does not govern the value", () 
     ]);
   });
 
+  it("reports the admission when the cue appears earlier in the same clause", () => {
+    // Arrange — `naming` sits in the value's own clause but governs the record's
+    // convention, not the value: the cue must end immediately before the token it
+    // clears, so this admission is still read. This pins the guidance *gap*, not
+    // clause scope — clause scope is the `, and` control above.
+    const records = record(
+      "The record's naming convention says `PAYMENT_PROVIDER=stripe` is admitted."
+    );
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert — the claim is still read, and its value is reported.
+    expect(result).toEqual({
+      ok: false,
+      issues: [
+        {
+          code: "unadmitted-selector-value",
+          file: RECORD_A,
+          line: 1,
+          key: "PAYMENT_PROVIDER",
+          value: "stripe",
+        },
+      ],
+      scannedRecords: 1,
+      checkedClaims: 1,
+    });
+  });
+
+  it("reports the admission when prose separates the cue from the value", () => {
+    // Arrange — `echoes` is in the value's clause, but a parenthetical phrase
+    // stands between the cue and the value, so the cue governs the record's
+    // narration, not the admission (again the guidance gap, not clause scope).
+    const records = record(
+      "The record echoes, in the old table, `PAYMENT_PROVIDER=stripe` as admitted."
+    );
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert — a cue anywhere in the clause is not enough; the claim is reported.
+    expect(result).toEqual({
+      ok: false,
+      issues: [
+        {
+          code: "unadmitted-selector-value",
+          file: RECORD_A,
+          line: 1,
+          key: "PAYMENT_PROVIDER",
+          value: "stripe",
+        },
+      ],
+      scannedRecords: 1,
+      checkedClaims: 1,
+    });
+  });
+
   it("reports a plain admission under a `## Record correction` heading", () => {
     // Arrange — a heading is not an exemption (R3): a plain present-tense
     // admission written under one is still the record's own claim.
