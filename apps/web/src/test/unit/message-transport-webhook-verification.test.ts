@@ -152,6 +152,12 @@ const REFUSAL_ARMS: readonly RefusalArm[] = [
     headers: (rawBody) => signedHeaders(rawBody, secondsAgo(3600)),
   },
   {
+    label: "the timestamp is not a number",
+    // The signature covers `webhook-id.not-a-number.<body>`, so it is well
+    // formed for the header as sent; only the finite-number guard refuses it.
+    headers: (rawBody) => signedHeaders(rawBody, "not-a-number"),
+  },
+  {
     label: "the signature header's version prefix is not v1",
     headers: (rawBody) => {
       const headers = signedHeaders(rawBody);
