@@ -1,3 +1,9 @@
+## [1.91.2](https://github.com/yahodu/openpic-webapp/compare/v1.91.1...v1.91.2) (2026-12-01)
+
+### Performance Improvements
+
+- **notifications:** OP-142 compute the Svix HMAC once per verification ([#1031](https://github.com/yahodu/openpic-webapp/issues/1031)) ([369dd83](https://github.com/yahodu/openpic-webapp/commit/369dd830a0ab68919d28ee6b5319a863adb41ba4))
+
 ## [1.91.1](https://github.com/yahodu/openpic-webapp/compare/v1.91.0...v1.91.1) (2026-12-01)
 
 ### Bug Fixes
