@@ -32,8 +32,12 @@ fix is a contract change. This record takes those two decisions. Every number be
 - Two unique indexes key on `provider`: `provider_webhook_events_provider_event_unique`
   (`{provider, providerEventId}`) and `provider_webhook_events_provider_payload_unique`
   (`{provider, payloadHash}`), in `apps/web/src/server/db/indexes.ts`.
-- `PAYMENT_PROVIDER` admits `memory`, `stripe` and `cashfree`
-  (`apps/web/src/server/config/env.ts:152`).
+- `PAYMENT_PROVIDER` admitted `memory`, `stripe` and `cashfree`
+  (`apps/web/src/server/config/env.ts:152`). ADR-0998 D2 (PR
+  [#997](https://github.com/yahodu/openpic-webapp/pull/997), squash
+  `1d45e4b5`) has since removed `stripe` — it built no adapter — so that line
+  now carries `{ key: "PAYMENT_PROVIDER", values: ["memory", "cashfree"] }`
+  (`apps/web/src/server/config/env.ts:152`, `docs/Configuration.md:92`).
 - [ADR-0383](ADR-0383-op105-memory-payment-provider-red.md) §4 already fixes what the value means:
   it names the **registered adapter**, so an e2e ref says `memory` and a simulated event is never
   attributed to a vendor that was not called.
@@ -540,3 +544,26 @@ attribute shapes`. Every figure below is a re-measure by the reviewer, at the sq
 as written, and no earlier subsection of this §Review changes state: the record documents what followed
 the PR #1024 landing, not a correction of it. `docs/adr/README.md` is byte-identical, because a
 §Review append consumes no ADR number.
+
+## Record correction — 2026-12-01 (docs only)
+
+Appended on card `t_cabb48ad` (follow-up of `t_ce4c36a7`), which found this
+drift in its review of PR
+[#1035](https://github.com/yahodu/openpic-webapp/pull/1035) — the PR that
+corrected ADR-0108's `ses` half of the same rename. ADR-0998 D2 (PR
+[#997](https://github.com/yahodu/openpic-webapp/pull/997), squash `1d45e4b5`)
+removed `stripe` from `PAYMENT_PROVIDER` — it built no adapter — so §The
+persisted payment provider key's present-tense "`PAYMENT_PROVIDER` admits
+`memory`, `stripe` and `cashfree`" was false at the line it cites. The bullet is
+stamped as the admission then, and the line's current content is restated there.
+Nothing else in this record is changed, its measured heads and history stand as
+written, no ADR number is consumed and the `docs/adr/README.md` row is
+byte-identical.
+
+Re-measured on `origin/main` `21c39abd` at the branch cut, never copied from the
+card. `apps/web/src/server/config/env.ts:152` now carries
+`{ key: "PAYMENT_PROVIDER", values: ["memory", "cashfree"] }` inside
+`PROVIDER_SPECS` (`:148`-`:154`), and `docs/Configuration.md:92` lists `memory`
+/ `cashfree`. The ten `adr-*` guards and `prettier --check` are green on this
+correction's head, and no file under `apps/web/src/**` is touched, so this is
+documentation only.

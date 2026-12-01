@@ -284,7 +284,11 @@ client secret, a signature or a raw payload (CONVENTIONS §5.3).
   `cancelMandate` (not in the card's test list); the memory provider for e2e (no
   e2e test in this card); the `CASHFREE_LIVE_TEST=1`-gated live sandbox test;
   `payments.call` and its `durationMs`; the config selector
-  (`PAYMENT_PROVIDER` still lists `stripe`, not `cashfree`) and the adapter's
+  (`PAYMENT_PROVIDER` then listed `stripe`, not `cashfree`; ADR-0998 D2, PR
+  [#997](https://github.com/yahodu/openpic-webapp/pull/997) squash `1d45e4b5`,
+  has since removed `stripe` — it built no adapter — so the selector now admits
+  `memory | cashfree`, `apps/web/src/server/config/env.ts:152`,
+  `docs/Configuration.md:92`) and the adapter's
   env vars; the lint boundary that keeps Cashfree identifiers inside
   `adapters/cashfree/**`; and the emitted domain-event keys of §10.1.2 (OP-108's
   projection).
@@ -371,3 +375,25 @@ README table gains an `OP-105 payments adapter lane` row with
 `docs/adr/README.md` ledger row is the lane's known shared hotspot: the OP-104
 branch edits the same rows, so this merge is expected to conflict on that file
 only, and the OP-105 row stays at `0380`.
+
+## Record correction — 2026-12-01 (docs only)
+
+Appended on card `t_cabb48ad` (follow-up of `t_ce4c36a7`), which found this
+drift in its review of PR
+[#1035](https://github.com/yahodu/openpic-webapp/pull/1035) — the PR that
+corrected ADR-0108's `ses` half of the same rename. ADR-0998 D2 (PR
+[#997](https://github.com/yahodu/openpic-webapp/pull/997), squash `1d45e4b5`)
+removed `stripe` from `PAYMENT_PROVIDER` — it built no adapter — so
+§Consequences' present-tense "`PAYMENT_PROVIDER` still lists `stripe`, not
+`cashfree`" is false today. It is stamped as the value listed then, and the
+current admission is restated. Nothing else in this record is changed, its
+measured heads and history stand as written, no ADR number is consumed and the
+`docs/adr/README.md` row is byte-identical.
+
+Re-measured on `origin/main` `21c39abd` at the branch cut, never copied from the
+card. `apps/web/src/server/config/env.ts:152` carries
+`{ key: "PAYMENT_PROVIDER", values: ["memory", "cashfree"] }` inside
+`PROVIDER_SPECS` (`:148`-`:154`), and `docs/Configuration.md:92` lists `memory`
+/ `cashfree`. The ten `adr-*` guards and `prettier --check` are green on this
+correction's head, and no file under `apps/web/src/**` is touched, so this is
+documentation only.
