@@ -48,9 +48,9 @@ import { makeEnv, makeProductionEnv, type EnvInput } from "../../test/factories/
  *   LOG_PRETTY                   coerced boolean (default false)
  *   RATE_LIMIT_PROVIDER          memory | redis            (default memory)
  *   STORAGE_PROVIDER             memory | s3               (default memory)
- *   QUEUE_PROVIDER               memory | mongo            (default memory)
- *   PAYMENT_PROVIDER             memory | stripe           (default memory)
- *   MESSAGE_TRANSPORT            memory | ses              (default memory)
+ *   QUEUE_PROVIDER               memory | upstash          (default memory)
+ *   PAYMENT_PROVIDER             memory | cashfree         (default memory)
+ *   MESSAGE_TRANSPORT            memory | novu             (default memory)
  *   NOVU_TIMEOUT_MS              positive integer ms       (default 10000)
  *   TRUSTED_CLIENT_IP_HEADER     trusted edge header name; REQUIRED in
  *                                production (unset/blank refused — OP-85

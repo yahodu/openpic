@@ -33,8 +33,8 @@ import { makeNovuTriggerResponse, makeOutboundMessage } from "@/test/factories/t
  * `send()`. The implementation must not be changed in the TEST lane; a GREEN
  * child is raised for `openpic-webapp-backend-coder` (see ADR-0108).
  *
- * `MESSAGE_TRANSPORT` accepts only `memory | ses` (`config/env.ts`
- * `PROVIDER_SPECS`), and `ses` is the documented non-memory selection outside
+ * `MESSAGE_TRANSPORT` accepts only `memory | novu` (`config/env.ts`
+ * `PROVIDER_SPECS`), and `novu` is the documented non-memory selection outside
  * production; the provider factory maps it onto the Novu adapter.
  */
 
