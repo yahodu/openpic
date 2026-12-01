@@ -140,11 +140,11 @@ describe("register — production boot guard (ADR-0032/ADR-0033)", () => {
 
 describe("register — a selector value that names no adapter refuses the boot (ADR-0998 D2)", () => {
   /**
-   * `PAYMENT_PROVIDER=stripe` is the value ADR-0998 measured booting: the
-   * validator accepted it, the production process started, and only the first
-   * payment call refused. The pin is that a production boot refuses it, naming
-   * `PAYMENT_PROVIDER` — the same refusal whether the value is admitted without
-   * an adapter (this tree) or stops being admitted at all (the GREEN card).
+   * `PAYMENT_PROVIDER=stripe` names a payment backend no root builds: ADR-0998
+   * D2 renamed the selector to `cashfree`, so `PROVIDER_SPECS` now admits only
+   * `memory | cashfree` and `stripe` is not admitted at all. The pin is that a
+   * production boot refuses it, naming `PAYMENT_PROVIDER` — the same refusal
+   * ADR-0998 measured before D2, when only the first payment call refused.
    */
   it("refuses to boot when PAYMENT_PROVIDER names a payment backend no root builds", async () => {
     const env = makeProductionEnv({ NEXT_RUNTIME: "nodejs", PAYMENT_PROVIDER: "stripe" });
