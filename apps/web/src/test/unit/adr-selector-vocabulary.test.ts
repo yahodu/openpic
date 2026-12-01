@@ -93,6 +93,42 @@ import type { ProviderSpec } from "../helpers/provider-specs.js";
  *     cross-key ambiguity is resolved, because no record on this head has one.
  *   - Header-shaped text outside `##`-free prose (a heading line) ends a clause,
  *     so a heading never lends its subject to the paragraph below it.
+ *
+ * **Pins added for the measured recall and polarity gaps** (card `t_597c87d6`,
+ * review of `t_a108cc31` / PR #1040, squash `8f7b1f84`). The first cut of the
+ * guard was pinned only on the shapes the four correction rounds happened to
+ * write, so a review measured two holes; the cases below pin them, not a
+ * rewrite of the rule:
+ *   - **recall** — seven spellings the drift class actually used, on which the
+ *     guard is silent because they carry neither a verb of the
+ *     `admits`/`accepts` family nor a `|` list: a bare `KEY=value` stamp, a
+ *     value beside `PROVIDER_SPECS.<key>`, `… admitted values … reads …`, a
+ *     `key: value, value` list, a value list after an admission verb's colon, a
+ *     markdown table row, and a bullet list under the key's line;
+ *   - **polarity** — a **correct** sentence that names a value the sentence
+ *     says the key refuses (`… admits `cashfree` and refuses `stripe``) was
+ *     reported as an `unadmitted-selector-value`; the refusal vocabulary
+ *     (`refuse`, `reject`, `deny`, `decline`, `disallow`) belongs to the
+ *     exclusion arm.
+ *
+ * **What the widening must not break.** The repository sweep stays
+ * `issues: []`, and the ten corrected records' own wording stays silent — those
+ * sentences are pinned below as copies, so a later edit to a record cannot
+ * quietly drop the arm a widening leans on. A rule that satisfies the recall
+ * pins by flagging a corrected record has not generalised; it has moved the
+ * drift into the guard.
+ *
+ * **Assumptions resolved in these pins** (flagged in the handoff):
+ *   - A `:` between a key, or an admission verb, and its value list does not end
+ *     the claim: `KEY: values` and `KEY admits: values` are one claim. A colon
+ *     anywhere else (`env.ts:153`, a `docs/…` citation) still ends the clause,
+ *     which is why the ADR-0108 sentence is pinned a second time with its
+ *     citation's colon removed.
+ *   - A markdown table row, and a bullet list under a key's line, are claims
+ *     about that key; the `line` reported is the line the claim starts on —
+ *     the key's line, never a value's bullet.
+ *   - A value is read only inside the clause that names its key: these pins
+ *     never attach a value to a key mentioned in an earlier clause.
  */
 
 /**
@@ -423,4 +459,317 @@ describe("checkRepositorySelectorVocabulary — the repository sweep", () => {
     // Assert
     expect(act).toThrow();
   });
+});
+
+/**
+ * One sentence copied from a corrected record, so the widening is checked
+ * against the trunk's own prose and not only against synthetic arms.
+ *
+ * The copy is deliberate: a later edit to the record must not change what this
+ * case pins, and the record's live bytes are covered by the repository sweep.
+ */
+interface CorrectedRecordSentence {
+  /** The record's four-digit number, so a reader can compare the copy in place. */
+  record: string;
+
+  /**
+   * The sentence, verbatim from `docs/adr/ADR-<record>-*.md` on `origin/main`
+   * `8f7b1f84`, with the 100-column hard wrap joined by the single space
+   * `clausesOf` substitutes for a line break.
+   */
+  text: string;
+
+  /** The rule arm the sentence exercises, so a failure names why it is silent. */
+  arm: string;
+}
+
+/** A sentence that names a value it also marks as not admitted. */
+interface ValuePolaritySentence {
+  /** The sentence, written so a polarity cue sits beside the named value. */
+  text: string;
+
+  /** The cue the sentence exercises, so a failure says which one was lost. */
+  cue: string;
+}
+
+/**
+ * One sentence from each of the ten records the four correction rounds fixed, as
+ * the record now carries it: the stale vocabulary is stamped as history, quoted
+ * as a previous revision's words, or the source of a rename or a removal. Each
+ * must stay silent, or the recall pins below were met by flagging corrected
+ * prose.
+ */
+const CORRECTED_RECORD_SENTENCES: CorrectedRecordSentence[] = [
+  {
+    record: "0108",
+    text: "`ses` is stamped as the value then admitted and the current pair is `memory | novu`.",
+    arm: "a stamp with no key in its clause",
+  },
+  {
+    record: "0380",
+    text: 'removed `stripe` from `PAYMENT_PROVIDER` — it built no adapter — so §Consequences\' present-tense "`PAYMENT_PROVIDER` still lists `stripe`, not `cashfree`" is false today.',
+    arm: "a removal and an attributed quotation",
+  },
+  {
+    record: "0383",
+    text: '§Context\'s "already accepts `memory | stripe`"',
+    arm: "an attributed quotation",
+  },
+  {
+    record: "0384",
+    text: '§4\'s "including whether `PAYMENT_PROVIDER=stripe` (the value `e2e/start-production-server.mjs` sets)"',
+    arm: "an attributed quotation of a `KEY=value` stamp",
+  },
+  {
+    record: "0420",
+    text: '§4\'s provider-selection parenthetical "(`memory`, `stripe`, **`cashfree`**)"',
+    arm: "an attributed quotation of a value set",
+  },
+  {
+    record: "0680",
+    text: '§Assumptions and open questions\' present-tense "which today reads `memory | mongo`" is false today.',
+    arm: "an attributed quotation",
+  },
+  {
+    record: "0681",
+    text: '§Consequences\' present-tense "`QUEUE_PROVIDER` still admits only `memory | mongo`" is false today.',
+    arm: "an attributed quotation of an admission",
+  },
+  {
+    record: "0682",
+    text: '§Context\'s present-tense "`QUEUE_PROVIDER` still admits only `memory|mongo`" is false today.',
+    arm: "an attributed quotation of an admission",
+  },
+  {
+    record: "0999",
+    text: 'removed `stripe` from `PAYMENT_PROVIDER` — it built no adapter — so §The persisted payment provider key\'s present-tense "`PAYMENT_PROVIDER` admits `memory`, `stripe` and `cashfree`" was false at the line it cites.',
+    arm: "a removal and an attributed quotation",
+  },
+  {
+    record: "1000",
+    text: "The cost outlives the rename: `ses` is not an admitted value (`getConfig()` accepts `memory` and `novu` for `MESSAGE_TRANSPORT`, `apps/web/src/server/config/env.ts:153`), so a `ses` selection is refused by config validation and the route answers `500` for the **selector**, not for the missing key.",
+    arm: "a negation after the value, and a later clause with no key",
+  },
+];
+
+/**
+ * The polarity cues `EXCLUDED_BEFORE` and `EXCLUDED_AFTER` carry. They were
+ * load-bearing only through the corpus, so a change to either regex reddened no
+ * fixture case; each sentence below puts one cue in the claim's own clause, next
+ * to a value the key does not admit, and must stay silent.
+ */
+const VALUE_POLARITY_SENTENCES: ValuePolaritySentence[] = [
+  {
+    text: "`MESSAGE_TRANSPORT` admits `novu`, not `ses`.",
+    cue: "a trailing negation",
+  },
+  {
+    text: "`MESSAGE_TRANSPORT` admits `novu`; `ses` is not an admitted value.",
+    cue: "a negation that opens its own clause",
+  },
+  {
+    text: "Since `ses` is not an admitted value, `MESSAGE_TRANSPORT` admits `novu`.",
+    cue: "a negation that follows the value, inside the claim",
+  },
+  {
+    text: "`MESSAGE_TRANSPORT` admits `novu`, renamed from `ses`.",
+    cue: "the source of a rename",
+  },
+  {
+    text: "`PAYMENT_PROVIDER` admits `memory` and `cashfree` because ADR-0998 D2 removed `stripe`.",
+    cue: "a removed value",
+  },
+];
+
+describe("checkSelectorVocabulary — the drifted spellings the correction rounds measured", () => {
+  it("reports a `KEY=value` stamp that stands outside any admission sentence", () => {
+    // Arrange — ADR-0384 §4 as it shipped: no verb of the admission family, just
+    // an assignment and the popup a reader needs.
+    const records = record(
+      "`PAYMENT_PROVIDER=stripe` (the value `e2e/start-production-server.mjs` sets)"
+    );
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert
+    expect(result.ok).toBe(false);
+    expect(result.issues).toEqual([
+      {
+        code: "unadmitted-selector-value",
+        file: RECORD_A,
+        line: 1,
+        key: "PAYMENT_PROVIDER",
+        value: "stripe",
+      },
+    ]);
+  });
+
+  it("reports a value listed beside `PROVIDER_SPECS.<key>`", () => {
+    // Arrange — ADR-0420's §4 parenthetical as it shipped: the key appears only
+    // as a property of `PROVIDER_SPECS`, and the value set is a plain list.
+    const records = record(
+      "`cashfree` joins `PROVIDER_SPECS.PAYMENT_PROVIDER` in `@/server/config/env` (`memory`, `stripe`, **`cashfree`**)"
+    );
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert
+    expect(result.issues.map((issue) => [issue.key, issue.value])).toEqual([
+      ["PAYMENT_PROVIDER", "stripe"],
+    ]);
+  });
+
+  it("reports the value a `… admitted values … reads …` clause names", () => {
+    // Arrange — ADR-0680's §Assumptions sentence as it shipped. `admitted` is
+    // past tense, but `reads` reports what the declaration says today.
+    const records = record(
+      "`QUEUE_PROVIDER`'s admitted values, which today reads `memory | mongo`"
+    );
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert
+    expect(result.issues.map((issue) => [issue.key, issue.value])).toEqual([
+      ["QUEUE_PROVIDER", "mongo"],
+    ]);
+  });
+});
+
+describe("checkSelectorVocabulary — the enumeration shapes a record lists values in", () => {
+  it("reports a stale value in a `key: value, value` list", () => {
+    // Arrange
+    const records = record("`PAYMENT_PROVIDER`: `memory`, `stripe`.");
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert — one issue, from the one value the declaration no longer admits.
+    expect(result.issues.map((issue) => [issue.key, issue.value])).toEqual([
+      ["PAYMENT_PROVIDER", "stripe"],
+    ]);
+  });
+
+  it("reports a stale value after an admission verb's colon", () => {
+    // Arrange
+    const records = record("`PAYMENT_PROVIDER` admits: `memory | stripe`.");
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert
+    expect(result.issues.map((issue) => [issue.key, issue.value])).toEqual([
+      ["PAYMENT_PROVIDER", "stripe"],
+    ]);
+  });
+
+  it("reports a stale value in a markdown table row", () => {
+    // Arrange — the shape a record's decision table uses: the key in the first
+    // cell, the admitted set in the second, prose in the third.
+    const records = record("| `PAYMENT_PROVIDER` | `memory`, `stripe` | the non-memory value |");
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert — the claim starts on the row's only line.
+    expect(result.issues.map((issue) => [issue.line, issue.key, issue.value])).toEqual([
+      [1, "PAYMENT_PROVIDER", "stripe"],
+    ]);
+  });
+
+  it("reports a stale value in a bullet list under the key's line", () => {
+    // Arrange
+    const records = record(
+      ["`PAYMENT_PROVIDER` admits these values:", "- `memory`", "- `stripe`"].join("\n")
+    );
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert — the issue is attributed to the key's line, not to a value's
+    // bullet: `line` is the line the claim starts on.
+    expect(result.issues.map((issue) => [issue.line, issue.key, issue.value])).toEqual([
+      [1, "PAYMENT_PROVIDER", "stripe"],
+    ]);
+  });
+});
+
+describe("checkSelectorVocabulary — a value the sentence says the key refuses", () => {
+  it.each(["refuses", "rejects", "denies", "declines", "disallows"])(
+    "accepts a sentence that names the refused value with `%s`",
+    (refusal) => {
+      // Arrange — the refusal names the value the key does not admit, so the
+      // sentence is correct and its `stripe` is the opposite of a claim.
+      const records = record(`\`PAYMENT_PROVIDER\` admits \`cashfree\` and ${refusal} \`stripe\`.`);
+
+      // Act
+      const result = checkSelectorVocabulary(records, declaredSpecs());
+
+      // Assert — the claim is still read, and it reports nothing.
+      expect(result).toEqual({
+        ok: true,
+        issues: [],
+        scannedRecords: 1,
+        checkedClaims: 1,
+      });
+    }
+  );
+
+  it("accepts the corrected ADR-0108 sentence with a citation that carries no colon", () => {
+    // Arrange — the trunk's corrected sentence, with its inline citation
+    // rewritten to carry no dot or colon. It stayed green only because the
+    // citation's colon ended the clause before `refuses `ses``; with the colon
+    // gone the refusal is in the claim, and the claim is still correct.
+    const records = record(
+      "`getConfig()` accepts `memory` and `novu` for `MESSAGE_TRANSPORT` (`apps/web/src/server/config/env`) and refuses `ses`, and `docs/Configuration.md:93` lists `NOVU_API_KEY` against that pair."
+    );
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert
+    expect(result).toEqual({
+      ok: true,
+      issues: [],
+      scannedRecords: 1,
+      checkedClaims: 1,
+    });
+  });
+});
+
+describe("checkSelectorVocabulary — the corrected records as they now stand", () => {
+  it.each(CORRECTED_RECORD_SENTENCES)(
+    "accepts ADR-$record's corrected wording ($arm)",
+    ({ text }) => {
+      // Arrange — the sentence is the record's own, copied so a later edit to
+      // the record cannot drop the arm this widening leans on.
+      const records = record(text);
+
+      // Act
+      const result = checkSelectorVocabulary(records, declaredSpecs());
+
+      // Assert
+      expect(result.ok).toBe(true);
+      expect(result.issues).toEqual([]);
+    }
+  );
+});
+
+describe("checkSelectorVocabulary — the value-polarity cues", () => {
+  it.each(VALUE_POLARITY_SENTENCES)(
+    "accepts a claim that names a refused value ($cue)",
+    ({ text }) => {
+      // Arrange
+      const records = record(text);
+
+      // Act
+      const result = checkSelectorVocabulary(records, declaredSpecs());
+
+      // Assert
+      expect(result.ok).toBe(true);
+      expect(result.issues).toEqual([]);
+    }
+  );
 });
