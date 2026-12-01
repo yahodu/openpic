@@ -111,8 +111,13 @@ broker is down (§18.1).
   the local claim ledger are unverified by tests. The first TypeScript consumer
   (or a worker written in Node) must pin them; until then the memory adapter is
   the only place the port's `claim`/`ack`/`nack` semantics are proven.
-- No composition root exists: `QUEUE_PROVIDER` still admits only
+- No composition root exists: `QUEUE_PROVIDER` then admitted only
   `memory | mongo`, and the first route that enqueues owns wiring the adapter.
+  ADR-0998 D2 (PR
+  [#997](https://github.com/yahodu/openpic-webapp/pull/997), squash
+  `1d45e4b5`) has since renamed `mongo` → `upstash`, so the selector now admits
+  `memory | upstash` (`apps/web/src/server/config/env.ts:151`,
+  `docs/Configuration.md:91`).
 
 ## Alternatives considered
 
@@ -245,3 +250,25 @@ what was re-run against the settled code.
 and needs no separate sign-off: it is the pins record, and its contract is what the GREEN
 implemented. `docs/adr/README.md` stays byte-identical, and this sign-off consumes **no**
 ADR number — the lane's `Next free` cell does not move.
+
+## Record correction — 2026-12-01 (docs only)
+
+Appended on card `t_cabb48ad` (follow-up of `t_ce4c36a7`), which found this
+drift in its review of PR
+[#1035](https://github.com/yahodu/openpic-webapp/pull/1035) — the PR that
+corrected ADR-0108's `ses` half of the same rename. ADR-0998 D2 (PR
+[#997](https://github.com/yahodu/openpic-webapp/pull/997), squash `1d45e4b5`)
+renamed `QUEUE_PROVIDER`'s `mongo` → `upstash`, so §Consequences' present-tense
+"`QUEUE_PROVIDER` still admits only `memory | mongo`" is false today. It is
+stamped as the pair admitted then, and the current admission is restated.
+Nothing else in this record is changed, its measured heads and history stand as
+written, no ADR number is consumed and the `docs/adr/README.md` row is
+byte-identical.
+
+Re-measured on `origin/main` `21c39abd` at the branch cut, never copied from the
+card. `apps/web/src/server/config/env.ts:151` carries
+`{ key: "QUEUE_PROVIDER", values: ["memory", "upstash"] }` inside
+`PROVIDER_SPECS` (`:148`-`:154`), and `docs/Configuration.md:91` lists `memory`
+/ `upstash`. The ten `adr-*` guards and `prettier --check` are green on this
+correction's head, and no file under `apps/web/src/**` is touched, so this is
+documentation only.

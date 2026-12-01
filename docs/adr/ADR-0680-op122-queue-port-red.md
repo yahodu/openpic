@@ -267,9 +267,13 @@ At handoff the unit specs are red as **module-not-found** for the four modules
   has no server id, and MongoDB owns retry accounting, so the token is a
   correlation handle rather than an ack capability.
 - **No composition root in this lane.** `getWorkQueue()` (and adding `upstash` to
-  `QUEUE_PROVIDER`'s admitted values, which today reads `memory | mongo`) lands
+  `QUEUE_PROVIDER`'s admitted values, which then read `memory | mongo`) lands
   with the first route that enqueues — no route exists in this card, so nothing
-  is pinned against config.
+  is pinned against config. ADR-0998 D2 (PR
+  [#997](https://github.com/yahodu/openpic-webapp/pull/997), squash
+  `1d45e4b5`) has since renamed that value `mongo` → `upstash`, so the selector
+  now reads `memory | upstash` (`apps/web/src/server/config/env.ts:151`,
+  `docs/Configuration.md:91`).
 - **No outbound envelope validation.** `enqueue` takes an already-typed
   `QueueEnvelope`; a `.parse` before the wire is a later hardening step, not part
   of the card.
@@ -291,3 +295,25 @@ It needs no sign-off of its own. It states the contract the tests pin, and that 
 what the GREEN implemented: the round-1 review ran every pin green at the reviewed head and
 recorded the implementation-side findings on the sign-off section appended to
 [ADR-0681](ADR-0681-op122-queue-green.md), which is where the follow-up routing lives.
+
+## Record correction — 2026-12-01 (docs only)
+
+Appended on card `t_cabb48ad` (follow-up of `t_ce4c36a7`), which found this
+drift in its review of PR
+[#1035](https://github.com/yahodu/openpic-webapp/pull/1035) — the PR that
+corrected ADR-0108's `ses` half of the same rename. ADR-0998 D2 (PR
+[#997](https://github.com/yahodu/openpic-webapp/pull/997), squash `1d45e4b5`)
+renamed `QUEUE_PROVIDER`'s `mongo` → `upstash`, so §Assumptions and open
+questions' present-tense "which today reads `memory | mongo`" is false today. It
+is stamped as the pair admitted then, and the current admission is restated.
+Nothing else in this record is changed, its measured heads and history stand as
+written, no ADR number is consumed and the `docs/adr/README.md` row is
+byte-identical.
+
+Re-measured on `origin/main` `21c39abd` at the branch cut, never copied from the
+card. `apps/web/src/server/config/env.ts:151` carries
+`{ key: "QUEUE_PROVIDER", values: ["memory", "upstash"] }` inside
+`PROVIDER_SPECS` (`:148`-`:154`), and `docs/Configuration.md:91` lists `memory`
+/ `upstash`. The ten `adr-*` guards and `prettier --check` are green on this
+correction's head, and no file under `apps/web/src/**` is touched, so this is
+documentation only.

@@ -21,7 +21,12 @@ Two facts about the surrounding code decide most of the design:
 
 1. **There is no composition root yet.** ADR-0380 deliberately left
    `getPaymentProvider()` to "the GREEN/OP-107 wiring". `PAYMENT_PROVIDER`
-   already accepts `memory | stripe` (`config/env.ts` `PROVIDER_SPECS`),
+   then admitted `memory | stripe` (`config/env.ts` `PROVIDER_SPECS`);
+   [ADR-0998](ADR-0998-provider-naming-and-selector-vocabulary.md) D2 (PR
+   [#997](https://github.com/yahodu/openpic-webapp/pull/997)) has since
+   **removed** `stripe` — it built no adapter — so the selector now admits
+   `memory | cashfree` (`apps/web/src/server/config/env.ts:152`,
+   `docs/Configuration.md:92`),
    `getConfig()` already refuses `memory` under `APP_ENV=production` (asserted
    by `config/env.test.ts`), and the e2e launcher (`e2e/start-server.mjs`) sets
    only `APP_ENV=e2e` — so `PAYMENT_PROVIDER` defaults to `memory` there.
@@ -124,10 +129,12 @@ a production deploy.
   port, so the memory provider must implement them, but no pin in this card
   drives them; the GREEN should give them a documented, deterministic behaviour
   rather than throwing.
-- A non-memory selection outside production (`PAYMENT_PROVIDER=stripe` — the
-  value `e2e/start-production-server.mjs` uses) is undefined here: there is no
-  Stripe adapter and the Cashfree adapter needs `CASHFREE_*` runtime wiring that
-  does not exist yet. The GREEN must decide it (recommended: fail closed with a
+- A non-memory selection outside production then meant
+  `PAYMENT_PROVIDER=stripe` — the value `e2e/start-production-server.mjs` set at
+  the time, which sets `cashfree` now that ADR-0998 D2 dropped `stripe` — and it
+  was undefined here: there is no Stripe adapter and the Cashfree adapter needs
+  `CASHFREE_*` runtime wiring that does not exist yet. The GREEN must decide it
+  (recommended: fail closed with a
   `ConfigError`, mirroring `getMessageTransport` without `NOVU_API_KEY`) and
   OP-107 owns the production wiring.
 - How the e2e process obtains the memory provider's default webhook secret
@@ -173,3 +180,28 @@ files`, `16 failed | 1800 passed (1816) tests`, i.e. only the new specs fail.
 - `prettier --check` clean, ESLint 0 problems on both new files.
 - No production file is touched (diff: two test files, this ADR and the README
   ledger cells only).
+
+## Record correction — 2026-12-01 (docs only)
+
+Appended on card `t_cabb48ad` (follow-up of `t_ce4c36a7`), which found this
+drift in its review of PR
+[#1035](https://github.com/yahodu/openpic-webapp/pull/1035) — the PR that
+corrected ADR-0108's `ses` half of the same rename. ADR-0998 D2 (PR
+[#997](https://github.com/yahodu/openpic-webapp/pull/997)) **dropped** `stripe`
+from `PAYMENT_PROVIDER` because it built no adapter, so two present-tense
+spellings above were false: §Context's "already accepts `memory | stripe`" and
+§"Open items"'s parenthetical naming `PAYMENT_PROVIDER=stripe` as "the value
+`e2e/start-production-server.mjs` uses". Both are stamped as what held then, and
+the current admission is restated. Nothing else in this record is changed, its
+measured heads and history stand as written, no ADR number is consumed and the
+`docs/adr/README.md` row is byte-identical.
+
+Re-measured at the branch cut on the trunk this correction lands on, never
+copied from the card. `apps/web/src/server/config/env.ts:152` carries
+`{ key: "PAYMENT_PROVIDER", values: ["memory", "cashfree"] }` inside
+`PROVIDER_SPECS` (`:148`-`:154`), `docs/Configuration.md:92` lists `memory` /
+`cashfree`, and `apps/web/e2e/start-production-server.mjs:44` sets
+`PAYMENT_PROVIDER = "cashfree"` (it set `stripe` when this record was written).
+The ten `adr-*` guards and `prettier --check` are green on this correction's
+head, and no file under `apps/web/src/**` is touched, so this is documentation
+only.
