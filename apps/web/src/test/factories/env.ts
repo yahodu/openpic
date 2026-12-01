@@ -10,16 +10,33 @@
  * Keys are the raw environment variable names; a key mapped to `undefined` is
  * treated as absent (mirroring how a missing variable reaches the process).
  */
+import { providerSpecs } from "../helpers/provider-specs";
+
 export type EnvInput = Partial<Record<string, string>>;
 
-/** Provider selections that are legal in production (no `memory`). */
-const NON_MEMORY_PROVIDERS: Record<string, string> = {
-  RATE_LIMIT_PROVIDER: "redis",
-  STORAGE_PROVIDER: "s3",
-  QUEUE_PROVIDER: "mongo",
-  PAYMENT_PROVIDER: "stripe",
-  MESSAGE_TRANSPORT: "ses",
-};
+/**
+ * Provider selections that are legal in production (no `memory`).
+ *
+ * **Derived from `PROVIDER_SPECS`, never written here.** A selector's admitted
+ * values are the configuration contract (`apps/web/src/server/config/env.ts`,
+ * read by `../helpers/provider-specs`), and `docs/adr/ADR-0998-provider-naming-
+ * and-selector-vocabulary.md` D2 changes them: `MESSAGE_TRANSPORT` admits `novu`
+ * and not `ses`, `QUEUE_PROVIDER` admits `upstash` and not `mongo`, and
+ * `PAYMENT_PROVIDER` stops admitting `stripe`. A literal here would have to be
+ * edited in the same breath, and a fixture that stubs a value the validator
+ * refuses would red every production spec for a reason that is not its own.
+ *
+ * The **last** non-memory value is chosen, because the declaration lists
+ * default-first and the value that builds an adapter comes last: `PAYMENT_PROVIDER`
+ * is `["memory", "stripe", "cashfree"]` and only `cashfree` names an adapter,
+ * so a production fixture must not select `stripe`.
+ */
+const NON_MEMORY_PROVIDERS: Record<string, string> = Object.fromEntries(
+  providerSpecs().map((spec) => [
+    spec.key,
+    spec.values.filter((value) => value !== "memory").at(-1) ?? "memory",
+  ])
+);
 
 const DEFAULTS: Record<string, string> = {
   APP_ENV: "development",

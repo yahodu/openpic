@@ -1,3 +1,9 @@
+## [1.91.1](https://github.com/yahodu/openpic-webapp/compare/v1.91.0...v1.91.1) (2026-12-01)
+
+### Bug Fixes
+
+- **config:** OP-142 make each selector value name the adapter it builds ([#997](https://github.com/yahodu/openpic-webapp/issues/997)) ([1d45e4b](https://github.com/yahodu/openpic-webapp/commit/1d45e4b5c26432d0ef172a607fb9e09d5c8e4e09)), closes [#998](https://github.com/yahodu/openpic-webapp/issues/998) [#1000](https://github.com/yahodu/openpic-webapp/issues/1000)
+
 ## [1.91.0](https://github.com/yahodu/openpic-webapp/compare/v1.90.1...v1.91.0) (2026-11-30)
 
 ### Features

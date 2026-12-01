@@ -148,9 +148,9 @@ interface ProviderSpec {
 const PROVIDER_SPECS: readonly ProviderSpec[] = [
   { key: "RATE_LIMIT_PROVIDER", values: ["memory", "redis"] },
   { key: "STORAGE_PROVIDER", values: ["memory", "s3"] },
-  { key: "QUEUE_PROVIDER", values: ["memory", "mongo"] },
-  { key: "PAYMENT_PROVIDER", values: ["memory", "stripe", "cashfree"] },
-  { key: "MESSAGE_TRANSPORT", values: ["memory", "ses"] },
+  { key: "QUEUE_PROVIDER", values: ["memory", "upstash"] },
+  { key: "PAYMENT_PROVIDER", values: ["memory", "cashfree"] },
+  { key: "MESSAGE_TRANSPORT", values: ["memory", "novu"] },
 ];
 
 /** Required secrets subject to the >= 32 character rule in staging/production. */
@@ -544,7 +544,7 @@ export function getRateLimitConfig(): RateLimitRuntimeConfig {
  * must refuse the request rather than call it half-configured.
  */
 export interface PaymentsRuntimeConfig {
-  /** The selected `PAYMENT_PROVIDER` (`memory` | `stripe` | `cashfree`). */
+  /** The selected `PAYMENT_PROVIDER` (`memory` | `cashfree`). */
   readonly provider: string;
   /** The Cashfree credentials when `cashfree` is selected, else `null`. */
   readonly cashfree: {

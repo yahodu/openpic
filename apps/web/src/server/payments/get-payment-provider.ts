@@ -13,11 +13,13 @@
  *     wiring `getPaymentsRuntimeConfig()` reads (OP-107's production wiring: the
  *     checkout route must be drivable against the real adapter behind MSW, and
  *     an e2e must get the memory one);
- *   - any other selection (`stripe`, a future PSP) — no adapter exists, so it
- *     **fails closed** with a `ConfigError` naming the key, mirroring
- *     `getRateLimitConfig()` (refuses `redis` without Upstash credentials) and
- *     `getMessageTransport()` (refuses a non-memory transport without a
- *     `NOVU_API_KEY`).
+ *   - any other selection (`stripe`, a future PSP) — no adapter exists, so the
+ *     value is not admitted: `getConfig()` refuses it at boot and this root never
+ *     sees it. The `ConfigError` below remains its last-resort fail-closed
+ *     guard, mirroring `getRateLimitConfig()` (refuses `redis` without Upstash
+ *     credentials) and `getMessageTransport()` (refuses a transport without a
+ *     `NOVU_API_KEY`), so a selection that ever reaches here unbuilt still
+ *     refuses instead of degrading (ADR-0998 D2).
  *
  * The selection is read through `getConfig()` and never from `process.env`, and
  * `getConfig()` already refuses `PAYMENT_PROVIDER=memory` under
@@ -58,8 +60,7 @@ export function paymentEnvironmentFor(appEnv: string): PaymentEnvironment {
  * Build the provider named by the validated `PAYMENT_PROVIDER` config.
  *
  * @returns A `PaymentProvider` for the configured selection.
- * @throws {ConfigError} When a selection with no adapter (`stripe`) is
- *   configured, when a `cashfree` selection is missing its `CASHFREE_*`
+ * @throws {ConfigError} When a `cashfree` selection is missing its `CASHFREE_*`
  *   credentials, or when `getConfig()` refuses the selection itself.
  */
 export function getPaymentProvider(): PaymentProvider {
