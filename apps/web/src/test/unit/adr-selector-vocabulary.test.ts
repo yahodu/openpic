@@ -78,6 +78,25 @@ import type { ProviderSpec } from "../helpers/provider-specs.js";
  * No record is exempted by name: an allowlist of records is how
  * `MEASURED_COMMIT_EXEMPTIONS` became a trap (`adr-source-references.ts:674`).
  *
+ * **Superseded 2026-12-01 by the Option 2 decision** (`t_51fb61df`, recorded on
+ * `t_1110620b`): the sweep is **not** `[]` on the trunk, and it must not be.
+ * Records legitimately *mention* the stale vocabulary — in a table cell, a
+ * context list, an evidence list — where no metalinguistic cue exists for the
+ * clause-scoped arm to read. The trunk state is the seven enumerated mentions in
+ * `EXPECTED_MENTIONS`, asserted as an exact `file:key:value` multiset in this
+ * spec, and `ok` is `false`; the helper gains no allowlist, no exempt-record
+ * list and no knowledge of file paths, record numbers, headings or table
+ * columns (R4).
+ *
+ * **The mention arm** (pinned below). A value is a *mention*, not a claim, when
+ * a metalinguistic cue in the value's **own clause** governs it; the measured
+ * family is exactly `naming` / `assignment` / `echoes` / `spelling` / `written`.
+ * Syntax only: a cue elsewhere in the clause, or in a neighbouring clause,
+ * clears nothing (R2), and a section heading such as `## Record correction`
+ * clears nothing either (R3) — a plain admission under one is still reported. A
+ * mention is still *read* as a claim (`checkedClaims` counts it) and
+ * contributes no issue.
+ *
  * **Values are read from the module under test.** The repository sweep defaults
  * its specs to `providerSpecs()`, the parser of `env.ts`'s `PROVIDER_SPECS`
  * declaration, so a rename lands with no test edit and no second copy of the
@@ -139,6 +158,28 @@ const RECORD_A = "docs/adr/ADR-9001-selector-vocabulary.md"; // adr-fixture: syn
 
 /** A second synthetic record path, so the report's file ordering is pinned. */
 const RECORD_B = "docs/adr/ADR-9002-other-vocabulary.md"; // adr-fixture: synthetic record number
+
+/**
+ * One synthetic record path per metalinguistic cue, so a failure names the cue
+ * rather than a shared fixture. No such file exists, and the `adr-fixture`
+ * marker exempts the synthetic number from the reference guard.
+ */
+const RECORD_CUE_NAMING = "docs/adr/ADR-9003-cue-naming.md"; // adr-fixture: synthetic record number
+
+/** The `assignment` cue's synthetic record. */
+const RECORD_CUE_ASSIGNMENT = "docs/adr/ADR-9004-cue-assignment.md"; // adr-fixture: synthetic record number
+
+/** The `echoes` cue's synthetic record. */
+const RECORD_CUE_ECHOES = "docs/adr/ADR-9005-cue-echoes.md"; // adr-fixture: synthetic record number
+
+/** The `spelling` cue's synthetic record. */
+const RECORD_CUE_SPELLING = "docs/adr/ADR-9006-cue-spelling.md"; // adr-fixture: synthetic record number
+
+/** The `written` cue's synthetic record. */
+const RECORD_CUE_WRITTEN = "docs/adr/ADR-9007-cue-written.md"; // adr-fixture: synthetic record number
+
+/** The record whose cue and value a 100-column wrap separates. */
+const RECORD_CUE_WRAP = "docs/adr/ADR-9008-cue-wrap.md"; // adr-fixture: synthetic record number
 
 /** A record fixture at the family's usual path, with `text` as its whole content. */
 function record(text: string, path = RECORD_A): SourceFileText[] {
@@ -409,17 +450,130 @@ describe("checkSelectorVocabulary — the vocabulary comes from the declaration"
   });
 });
 
+/**
+ * One legitimate mention the trunk's records carry: the record names a value the
+ * declaration no longer admits, in a table cell, a context list or an evidence
+ * list, where no metalinguistic cue exists for the clause-scoped arm to read.
+ *
+ * This list is the **residue**, and it is a golden list in the spec, not a
+ * production allowlist: the helper knows nothing about it, and a new hit, a lost
+ * hit or a second claim of the same triple breaks the count. `ADR-0383` and
+ * `ADR-0384` are the arm's regression detector — if the `naming` cue regressed,
+ * both re-enter the multiset and the sweep case fails.
+ */
+interface ExpectedMention {
+  /** Repo-relative POSIX path of the record. */
+  file: string;
+
+  /**
+   * 1-based line the clause starts on — recorded for a reader, deliberately
+   * **not** asserted: appending a `## Record correction` section to one of these
+   * records shifts every later line, and the multiset still fails closed without
+   * the line.
+   */
+  line: number;
+
+  /** The declared key the clause is about. */
+  key: string;
+
+  /** The value the key no longer admits. */
+  value: string;
+
+  /** Why the mention is legitimate, in a few words. */
+  note: string;
+}
+
+/**
+ * The trunk's mention residue on this head: seven hits, measured with
+ * `checkRepositorySelectorVocabulary(repoRoot)`, whose triples no cue clears.
+ */
+const EXPECTED_MENTIONS: ExpectedMention[] = [
+  {
+    file: "docs/adr/ADR-0998-provider-naming-and-selector-vocabulary.md",
+    line: 40,
+    key: "MESSAGE_TRANSPORT",
+    value: "ses",
+    note: "the pre-D2 context list of vendor-named selector values",
+  },
+  {
+    file: "docs/adr/ADR-0998-provider-naming-and-selector-vocabulary.md",
+    line: 93,
+    key: "MESSAGE_TRANSPORT",
+    value: "ses",
+    note: "the Context table's `Admitted value` cell",
+  },
+  {
+    file: "docs/adr/ADR-0998-provider-naming-and-selector-vocabulary.md",
+    line: 94,
+    key: "QUEUE_PROVIDER",
+    value: "mongo",
+    note: "the same Context table",
+  },
+  {
+    file: "docs/adr/ADR-0998-provider-naming-and-selector-vocabulary.md",
+    line: 95,
+    key: "PAYMENT_PROVIDER",
+    value: "stripe",
+    note: "the same Context table",
+  },
+  {
+    file: "docs/adr/ADR-1003-op142-frozen-record-selector-vocabulary-guard.md",
+    line: 23,
+    key: "MESSAGE_TRANSPORT",
+    value: "ses",
+    note: "the §Context round table's `The stale claim` cell",
+  },
+  {
+    file: "docs/adr/ADR-1003-op142-frozen-record-selector-vocabulary-guard.md",
+    line: 26,
+    key: "PAYMENT_PROVIDER",
+    value: "stripe",
+    note: "the same round table",
+  },
+  {
+    file: "docs/adr/ADR-1003-op142-frozen-record-selector-vocabulary-guard.md",
+    line: 126,
+    key: "PAYMENT_PROVIDER",
+    value: "stripe",
+    note: "the §Evidence list of the six shipped drift shapes",
+  },
+];
+
+/**
+ * The `file:key:value` triple a mention is keyed by, with no line, so a record
+ * that grows a correction section cannot churn the residue list.
+ *
+ * @param mention - One issue or one expected mention.
+ * @returns The triple, as one comparable string.
+ */
+function mentionKey(mention: {
+  readonly file: string;
+  readonly key: string;
+  readonly value: string;
+}): string {
+  return `${mention.file}:${mention.key}:${mention.value}`;
+}
+
 describe("checkRepositorySelectorVocabulary — the repository sweep", () => {
-  it("is green on the merged trunk, with the real declaration", () => {
+  it("reports exactly the enumerated legitimate mentions, not an empty sweep", () => {
     // Arrange — the sweep's own specs default to `providerSpecs()`, so nothing
     // is passed here: a rename in `env.ts` lands with no test edit.
 
     // Act
     const result = checkRepositorySelectorVocabulary(repoRoot);
 
-    // Assert
-    expect(result.issues).toEqual([]);
-    expect(result.ok).toBe(true);
+    // Assert — the exact multiset of `file:key:value` triples, with the line
+    // deliberately left out. A new hit, a lost hit and a second claim of the same
+    // triple all fail; `ADR-0383` and `ADR-0384` re-enter the multiset if the
+    // `naming` cue regresses, so this case is the arm's regression detector as
+    // well as the residue's.
+    expect(result.issues.map(mentionKey).sort()).toEqual(EXPECTED_MENTIONS.map(mentionKey).sort());
+    expect(result.ok).toBe(false);
+
+    // The non-vacuity floors for `scannedRecords` (508 at this head) and
+    // `checkedClaims` (34 at this head) stay in the sibling case below: pinning
+    // either number here would churn on an unrelated record, or on a legitimate
+    // change to which clauses the guard counts as claims.
   });
 
   it("reads every record and finds present-tense admitted-set claims in them", () => {
@@ -772,4 +926,202 @@ describe("checkSelectorVocabulary — the value-polarity cues", () => {
       expect(result.issues).toEqual([]);
     }
   );
+});
+
+/**
+ * One clause copied from a record whose value is a metalinguistic mention, not a
+ * present-tense admission.
+ */
+interface MentionRecordSentence {
+  /** The record's four-digit number, so a reader can compare the copy in place. */
+  record: string;
+
+  /**
+   * The clause's text, with the 100-column hard wrap joined by the single space
+   * `clausesOf` substitutes for a line break. The quoted spans stay in the copy:
+   * the arm blanks them, and a copy without them would not be the record's.
+   */
+  text: string;
+
+  /** The cue that governs the value, so a failure names what was lost. */
+  cue: string;
+}
+
+/**
+ * The two records whose `parenthetical naming` clause the widened guard reports
+ * today: each names `PAYMENT_PROVIDER=stripe` as a value written somewhere, so
+ * the mention arm must clear both. Card `t_5d29174d`, decision Option 2.
+ */
+const MENTION_RECORD_SENTENCES: MentionRecordSentence[] = [
+  {
+    record: "0383",
+    text: '§Context\'s "already accepts `memory | stripe`" and §"Open items"\'s parenthetical naming `PAYMENT_PROVIDER=stripe` as "the value `e2e/start-production-server.mjs` uses".',
+    cue: "parenthetical naming",
+  },
+  {
+    record: "0384",
+    text: '§4\'s "including whether `PAYMENT_PROVIDER=stripe` (the value `e2e/start-production-server.mjs` sets)" and §"Open items (unchanged from ADR-0383)"\'s parenthetical naming `PAYMENT_PROVIDER=stripe` as the non-memory selection.',
+    cue: "parenthetical naming",
+  },
+];
+
+/** One metalinguistic cue, on its own synthetic record so a failure names it. */
+interface MentionCueCase {
+  /** The synthetic record the sentence lives in. */
+  path: string;
+
+  /** The sentence, written so the cue governs the value token. */
+  text: string;
+
+  /** The cue as a reader names it, interpolated into the case title. */
+  cue: string;
+}
+
+/**
+ * One sentence per cue in the arm's measured family. Each is a single clause, so
+ * the cue sits in the value's own clause, and each is reported today — so a cue
+ * that stops being read reds its own row.
+ */
+const MENTION_CUE_CASES: MentionCueCase[] = [
+  {
+    path: RECORD_CUE_NAMING,
+    text: "The §Open items parenthetical naming `PAYMENT_PROVIDER=stripe` as the value used is the mention.",
+    cue: "naming",
+  },
+  {
+    path: RECORD_CUE_ASSIGNMENT,
+    text: "The record carries a `KEY=value` assignment (`PAYMENT_PROVIDER=stripe`) for the non-memory selection.",
+    cue: "assignment",
+  },
+  {
+    path: RECORD_CUE_ECHOES,
+    text: "A transcript that echoes `PAYMENT_PROVIDER=stripe` stays silent.",
+    cue: "echoes",
+  },
+  {
+    path: RECORD_CUE_SPELLING,
+    text: "The spelling `PAYMENT_PROVIDER=stripe` is the stale one.",
+    cue: "spelling",
+  },
+  {
+    path: RECORD_CUE_WRITTEN,
+    // `written` is also a historical cue, so this row carries a present admission
+    // verb: without it the clause would be silent on the historical arm and the
+    // row would pin nothing about the mention arm.
+    text: "§4's text, written `PAYMENT_PROVIDER=stripe` at the old table, admits `cashfree` today.",
+    cue: "written",
+  },
+];
+
+describe("checkSelectorVocabulary — a metalinguistic mention is not a claim", () => {
+  it.each(MENTION_RECORD_SENTENCES)(
+    "stays silent for ADR-$record's copied clause ($cue)",
+    ({ text }) => {
+      // Arrange — the clause is the record's own, so a later edit to the record
+      // cannot quietly drop the cue this arm leans on.
+      const records = record(text);
+
+      // Act
+      const result = checkSelectorVocabulary(records, declaredSpecs());
+
+      // Assert — the clause is still read as a claim; its value is a mention.
+      expect(result).toEqual({
+        ok: true,
+        issues: [],
+        scannedRecords: 1,
+        checkedClaims: 1,
+      });
+    }
+  );
+
+  it.each(MENTION_CUE_CASES)("stays silent for the $cue cue", ({ path, text }) => {
+    // Arrange
+    const records = record(text, path);
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert — the mention is read, and it contributes no issue.
+    expect(result).toEqual({ ok: true, issues: [], scannedRecords: 1, checkedClaims: 1 });
+  });
+
+  it("stays silent when the cue and the value straddle the line wrap", () => {
+    // Arrange — records are hard-wrapped at 100 columns, so a cue and the value
+    // it governs routinely sit on different lines of one clause.
+    const records = record(
+      "The record's parenthetical naming\n`PAYMENT_PROVIDER=stripe` as the value used.",
+      RECORD_CUE_WRAP
+    );
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert
+    expect(result).toEqual({ ok: true, issues: [], scannedRecords: 1, checkedClaims: 1 });
+  });
+});
+
+describe("checkSelectorVocabulary — a cue that does not govern the value", () => {
+  it("reports the admission when the cue only describes a stale note", () => {
+    // Arrange — the cue is in the sentence but governs nothing: `, and` ends its
+    // clause, so the clause that admits the values carries no cue at all.
+    const records = record(
+      "The record's naming note is stale, and `PAYMENT_PROVIDER` admits `memory` and `stripe`."
+    );
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert
+    expect(result).toEqual({
+      ok: false,
+      issues: [
+        {
+          code: "unadmitted-selector-value",
+          file: RECORD_A,
+          line: 1,
+          key: "PAYMENT_PROVIDER",
+          value: "stripe",
+        },
+      ],
+      scannedRecords: 1,
+      checkedClaims: 1,
+    });
+  });
+
+  it("reports the admission when the cue governs the key, not the value", () => {
+    // Arrange — `naming` governs `PAYMENT_PROVIDER`; the admission, which carries
+    // no cue, governs the value list.
+    const records = record(
+      "The section naming `PAYMENT_PROVIDER` says it admits `memory` and `stripe`."
+    );
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert
+    expect(result.issues.map((issue) => [issue.key, issue.value])).toEqual([
+      ["PAYMENT_PROVIDER", "stripe"],
+    ]);
+  });
+
+  it("reports a plain admission under a `## Record correction` heading", () => {
+    // Arrange — a heading is not an exemption (R3): a plain present-tense
+    // admission written under one is still the record's own claim.
+    const records = record(
+      [
+        "## Record correction — 2026-12-01",
+        "",
+        "`PAYMENT_PROVIDER` admits `memory` and `stripe`.",
+      ].join("\n")
+    );
+
+    // Act
+    const result = checkSelectorVocabulary(records, declaredSpecs());
+
+    // Assert — the claim starts on the line after the heading and its blank line.
+    expect(result.issues.map((issue) => [issue.line, issue.key, issue.value])).toEqual([
+      [3, "PAYMENT_PROVIDER", "stripe"],
+    ]);
+  });
 });
