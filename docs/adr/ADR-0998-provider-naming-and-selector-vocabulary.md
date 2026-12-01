@@ -237,3 +237,127 @@ than no document.
   shared helper would have to carry both semantics behind a flag — trading a
   duplicated 8-line key list for a subtler hazard. D6 already gives the property
   that matters: one module to edit.
+
+## Decision addendum — D3 and D4 accepted, landed (2026-12-01)
+
+The owner accepted **D3 in full** and accepted **D4's split with the names
+re-scoped** (decision comment of record: card `t_346d640c`, comment 2347). The
+rename shipped on `main`; this section records the decision and the shipped
+behaviour, and it changes no other clause. D1, D2, D5, D6 and D7 stand, and
+`docs/adr/README.md` keeps this record's one row, number `0998`, status
+`Accepted` — the addendum draws no number.
+
+### 1. D3 — accepted in full
+
+| Retired name              | Shipped name                   |
+| ------------------------- | ------------------------------ |
+| `R2_ENDPOINT`             | `STORAGE_ENDPOINT`             |
+| `R2_REGION`               | `STORAGE_REGION`               |
+| `R2_ACCESS_KEY_ID`        | `STORAGE_ACCESS_KEY_ID`        |
+| `R2_SECRET_ACCESS_KEY`    | `STORAGE_SECRET_ACCESS_KEY`    |
+| `NOVU_TIMEOUT_MS`         | `MESSAGE_TRANSPORT_TIMEOUT_MS` |
+| `BETTERSTACK_INGEST_HOST` | `LOG_INGEST_HOST`              |
+
+The four S3 rows are **S3-protocol properties**, and the selector that admits
+them, `STORAGE_PROVIDER=s3`, is documented as "R2 **or any S3 API**": an endpoint,
+a region and an access-key pair are the same three properties against R2, AWS S3
+or MinIO, so the vendor name is false for every operator who is not on R2. The
+timeout and the ingest host are **knobs the deployment owns** — the timeout is
+this application's own request deadline, and any NDJSON endpoint satisfies the
+ingest host — so they name the capability for the same reason.
+
+Two names keep the vendor prefix: `R2_BUCKET_ORIGINALS` / `_THUMBNAILS` /
+`_EXPORTS` / `_BRANDING`, because a bucket is a resource the vendor account owns
+and the prefix states which account holds it (D1); and `ATLAS_SEARCH_ENABLED`,
+because Atlas search is a capability only Atlas provides.
+
+### 2. The D1 boundary — why this is not a contradiction of D1
+
+D1's vendor prefix applies to a credential whose **issuing account the deployment
+manifest names**. `CASHFREE_*`, `NOVU_API_KEY`, `BETTER_AUTH_SECRET` and
+`BETTERSTACK_SOURCE_TOKEN` each name the account in the same manifest, so D1 is
+unchanged for all four. The S3 access-key pair is the exception that proves the
+rule: **no env key names the S3 account** — `STORAGE_ENDPOINT` names a service,
+not an account, and the same pair carries an R2 key, an AWS key or a MinIO key
+depending on that endpoint. A name that asserts an issuer the manifest never
+states is the safety hole D1 exists to close (a stale R2 secret silently used
+against another store), so the pair takes the capability name.
+
+One reconciliation belongs here, because §Rejected alternatives cites the shipped
+name: its bullet **"Rename every credential to its capability"
+(`PAYMENT_CLIENT_SECRET`, `STORAGE_ACCESS_KEY_ID`)** keeps its principle — a
+credential the manifest attributes to a named account is not portable and must
+not take a capability name — but its `STORAGE_ACCESS_KEY_ID` illustration no
+longer holds, because no env key names the S3 account. The rejection stays as
+written; this paragraph annotates it, and only the illustration is retired.
+
+### 3. D4 — accepted, names re-scoped
+
+The **split is the decision**: one credential pair may not serve two capabilities.
+The names D4 proposed, `RATE_LIMIT_REDIS_*` and `QUEUE_REDIS_*`, are superseded
+by the shipped four names:
+
+| Retired shared name        | Shipped name (rate limiter)     | Shipped name (queue)       |
+| -------------------------- | ------------------------------- | -------------------------- |
+| `UPSTASH_REDIS_REST_URL`   | `RATE_LIMIT_UPSTASH_REST_URL`   | `QUEUE_UPSTASH_REST_URL`   |
+| `UPSTASH_REDIS_REST_TOKEN` | `RATE_LIMIT_UPSTASH_REST_TOKEN` | `QUEUE_UPSTASH_REST_TOKEN` |
+
+Two measured reasons drive the re-scope. First, the token is **issued by the
+Upstash account**, so a capability-named credential is exactly the shape D1 and
+§Rejected alternatives reject. Second, both adapters send an
+`authorization: Bearer <token>` header over **HTTPS to an Upstash REST endpoint**
+(`rate-limit/adapters/upstash.ts:85`, `adapters/upstash-queue.ts:103`), so
+`_REDIS_URL` would name a protocol this application does not speak.
+
+This addendum therefore **supersedes the `RATE_LIMIT_REDIS_*` / `QUEUE_REDIS_*`
+phrasing of §Consequences' fourth bullet**, by addendum and not by edit: the
+bullet is left as written, as an accepted record is never rewritten. The
+`RATE_LIMIT_PROVIDER` selector keeps its `redis` value — a protocol-named
+selector value is what §Context already accepts — and the credentials beside it
+now name the account that issued them.
+
+### 4. Migration story — none
+
+There is **no compatibility shim**: no old-name read, no fallback, no deprecation
+alias, one release. Two reasons. A shim keeps the vendor name alive, which is the
+defect the rename removes. And a shim for the D4 pair is **semantically
+impossible**: one old pair cannot be mapped onto two capability-scoped pairs
+without re-creating the coupling D4 removes.
+
+The migration instruction is the old→new table in `docs/Configuration.md`, and the
+fail-closed `ConfigError` names the missing **new** keys. The code **pins** the
+absence — a test, not a promise: with only the retired names set and the new name
+blank, `getStorageRuntimeConfig()` refuses and names the `STORAGE_*` keys
+(`env-variable-names.test.ts:402`), and a retired name written anywhere into
+`.env.example` reds the template sweep.
+
+### 5. Scope correction — D6 bounds a swap, not a rename
+
+D6's "four edit points" is the bound for an **adapter swap**. A **variable
+rename** touches every literal carrier of the name: `env.ts`, `.env.example`,
+`docs/Configuration.md`, the config specs, `rate-limit/factory.ts`'s
+`ConfigError` key names, the e2e production launcher and the integration
+fixtures. A rename scoped from D6 ships half-done; scope the next one from this
+paragraph.
+
+### 6. Landed evidence
+
+- **Pins (RED):** card `t_46b8b207`, spec head `fff721ae`, branch
+  `OP-142-task-env-variable-capability-names`, draft PR
+  [#1033](https://github.com/yahodu/openpic-webapp/pull/1033).
+- **Rename (GREEN):** PR [#1033](https://github.com/yahodu/openpic-webapp/pull/1033)
+  merged as squash `e2c9f3dc` (2026-12-01T10:42:35Z); tested head `fc8867dc`
+  carried 15 check-runs, every conclusion `success`.
+- **Follow-up pins:** PR [#1036](https://github.com/yahodu/openpic-webapp/pull/1036)
+  merged as squash `f7d65278`; it pins the `.env.example` prose and the factory's
+  `ConfigError` key names, so a retired name cannot return through the template.
+- **Counts** on this branch's tree (base `21c39abd` — the trunk head at the
+  branch cut — with this addendum applied): focused unit `12 files`,
+  `578 passed (578)` — `env-example.test.ts`, `env-variable-names.test.ts` and
+  the ten `adr-*` guards; whole `unit` `216 files`,
+  `3880 passed | 3 skipped (3883)`; whole `integration` `168 files`,
+  `1826 passed (1826)` at `f7d65278`, one docs-only commit before the base.
+- **Shipped surfaces:** `.env.example` declares 50 active keys; the eight retired
+  names survive in no production module and in no e2e launcher, only in the pin
+  spec that asserts their absence and in the `docs/Configuration.md` old→new
+  table.
