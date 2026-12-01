@@ -42,19 +42,12 @@ function expectedSignature(input: {
     .digest();
 }
 
-/** True when one space-separated `v1,` entry matches the recomputed HMAC. */
-function entryMatches(input: {
-  readonly secret: string;
-  readonly id: string;
-  readonly timestamp: string;
-  readonly rawBody: string;
-  readonly entry: string;
-}): boolean {
-  const [version, signature] = input.entry.split(",");
+/** True when one space-separated `v1,` entry matches the delivery's HMAC. */
+function entryMatches(expected: Buffer, entry: string): boolean {
+  const [version, signature] = entry.split(",");
   if (version !== "v1" || signature === undefined || signature === "") {
     return false;
   }
-  const expected = expectedSignature(input);
   const given = Buffer.from(signature, "base64");
   // Constant-time, and a length mismatch can never be a match.
   return given.length === expected.length && timingSafeEqual(given, expected);
@@ -87,9 +80,12 @@ export function verifySvixDelivery(input: {
   if (Math.abs(systemClock.now().getTime() - timestampSeconds * 1000) > REPLAY_WINDOW_MS) {
     return false;
   }
-  return signature
-    .split(" ")
-    .some((entry) =>
-      entryMatches({ secret: input.secret, id, timestamp, rawBody: input.rawBody, entry })
-    );
+  // Once per delivery: the HMAC never depends on the entry, so N entries must not cost N HMACs.
+  const expected = expectedSignature({
+    secret: input.secret,
+    id,
+    timestamp,
+    rawBody: input.rawBody,
+  });
+  return signature.split(" ").some((entry) => entryMatches(expected, entry));
 }
