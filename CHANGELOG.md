@@ -1,3 +1,9 @@
+## [1.92.0](https://github.com/yahodu/openpic-webapp/compare/v1.91.2...v1.92.0) (2026-12-01)
+
+### Features
+
+- **adr:** OP-142 widen the selector-vocabulary guard to the measured recall gaps ([#1042](https://github.com/yahodu/openpic-webapp/issues/1042)) ([a4d3960](https://github.com/yahodu/openpic-webapp/commit/a4d396047f0cb5ecbd30d0f0a6cf225a23659308))
+
 ## [1.91.2](https://github.com/yahodu/openpic-webapp/compare/v1.91.1...v1.91.2) (2026-12-01)
 
 ### Performance Improvements
