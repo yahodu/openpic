@@ -690,3 +690,143 @@ describe("the rawSchema key parser", () => {
     );
   });
 });
+
+/**
+ * `declaredTemplateNamesOf` matches declaration lines only (`^\s*#?\s*KEY=`),
+ * so a retired name named in a comment or a prose sentence is invisible to
+ * every case above — exactly the shape `.env.example` carried at `fff721ae`
+ * ("…so it also needs the `UPSTASH_REDIS_REST_*` pair below."). An operator
+ * reads the whole template, so the whole template is the surface.
+ *
+ * The scan is word-bounded on purpose: a bare `R2_` prefix match would flag the
+ * four `R2_BUCKET_*` names D3 deliberately keeps, and `\b` refuses a partial
+ * match such as `R2_ENDPOINT_HOST`.
+ */
+describe(".env.example — no retired name survives anywhere in the file", () => {
+  it("mentions no retired key name, in a declaration, a comment or a prose line", () => {
+    const occurrences = RETIRED_NAMES.filter((name) => new RegExp(`\\b${name}\\b`).test(TEMPLATE));
+
+    expect(occurrences).toEqual([]);
+  });
+
+  /**
+   * The pre-rename template named the D4 pair as a wildcard — "so it also needs
+   * the UPSTASH_REDIS_REST_* pair below." — which the exact-name scan above
+   * cannot see, because `\bUPSTASH_REDIS_REST_URL\b` does not match
+   * `UPSTASH_REDIS_REST_*`. The shared prefix is therefore a retired spelling
+   * in its own right. No surviving key contains it:
+   * `RATE_LIMIT_UPSTASH_REST_URL` carries `UPSTASH_REST_URL`, not
+   * `UPSTASH_REDIS_REST_`, so the substring scan has no false positive.
+   */
+  it("mentions no retired UPSTASH_REDIS_REST_ prefix, not even as a wildcard", () => {
+    const mentioning = TEMPLATE.split("\n").filter((line) => line.includes("UPSTASH_REDIS_REST_"));
+
+    expect(mentioning).toEqual([]);
+  });
+});
+
+/** The eight retired names as a lookup set, for the whole-file text sweeps. */
+const RETIRED_NAME_SET: ReadonlySet<string> = new Set(RETIRED_NAMES);
+
+/** The rate limiter's two owned names as a lookup set. */
+const RATE_LIMIT_NAME_SET: ReadonlySet<string> = new Set(RATE_LIMIT_NAMES);
+
+/** The factory whose fail-closed guard names the rate limiter's env keys. */
+const FACTORY_SOURCE = readRepositoryFile("../rate-limit/factory.ts");
+
+/**
+ * Extract the key names of every `ConfigError(...)` call in a source file.
+ *
+ * `getRateLimitConfig()` refuses before the factory's own guard can run, so that
+ * guard's key array is unreachable from any behaviour test and only a source
+ * slice can see it. A source pin can only see names the call spells as string
+ * literals, so an argument that is not an inline array of string literals
+ * throws instead of being skipped — skipping would hide a retired name behind a
+ * variable. An inline list that names nothing throws for the same reason:
+ * `ConfigError([])` would satisfy every assertion derived from it without
+ * evidence. A file that no longer calls `ConfigError(...)` at all yields `[]`,
+ * because the fail-closed guard may legitimately be deleted and this pin is
+ * about the absence of retired names, not the presence of a guard.
+ *
+ * @param source - Contents of a TypeScript source file.
+ * @returns One key-name array per `ConfigError(...)` call, in file order.
+ */
+function configErrorKeyListsOf(source: string): string[][] {
+  return [...source.matchAll(/\bConfigError\(([^)]*)\)/g)].map(([, args = ""]) => {
+    const inline = /^\s*\[([^\]]*)\]\s*$/.exec(args);
+    if (inline === null) {
+      throw new Error(`\`ConfigError(${args.trim()})\` carries no inline key-name array`);
+    }
+
+    const body = inline[1] ?? "";
+    const stray = body.replace(/"[^"]*"/g, "").replace(/[\s,]/g, "");
+    if (stray !== "") {
+      throw new Error(`\`ConfigError([${body}])\` names a key that is not a string literal`);
+    }
+
+    const keys = [...body.matchAll(/"([A-Z][A-Z0-9_]*)"/g)].map(([, key = ""]) => key);
+    if (keys.length === 0) {
+      throw new Error("`ConfigError([])` names no env key");
+    }
+
+    return keys;
+  });
+}
+
+/**
+ * The factory's own fail-closed guard throws `ConfigError([...])` with the env
+ * key names spelled inside the array. `getRateLimitConfig()` refuses first, so
+ * that array is unreachable by any behaviour test — a renamed or stale array
+ * there is invisible to every case above, which is what this slice exists for.
+ */
+describe("the rate-limit factory's ConfigError names no retired key", () => {
+  it("reads the factory that composes the rate limiter", () => {
+    expect(FACTORY_SOURCE).toContain("getRateLimitConfig");
+  });
+
+  it("names no retired env key in any ConfigError key list", () => {
+    const retired = configErrorKeyListsOf(FACTORY_SOURCE)
+      .flat()
+      .filter((name) => RETIRED_NAME_SET.has(name));
+
+    expect(retired).toEqual([]);
+  });
+
+  it("names no key another capability owns in any ConfigError key list", () => {
+    const foreign = configErrorKeyListsOf(FACTORY_SOURCE)
+      .flat()
+      .filter((name) => !RATE_LIMIT_NAME_SET.has(name));
+
+    expect(foreign).toEqual([]);
+  });
+});
+
+describe("the ConfigError key-name parser", () => {
+  it("reads every key of an inline list", () => {
+    expect(configErrorKeyListsOf('throw new ConfigError(["A_KEY", "B_KEY"]);\n')).toEqual([
+      ["A_KEY", "B_KEY"],
+    ]);
+  });
+
+  it("returns no list when the file declares no ConfigError call", () => {
+    expect(configErrorKeyListsOf("export const value = 1;\n")).toEqual([]);
+  });
+
+  it("throws when a ConfigError call carries no inline array", () => {
+    expect(() => configErrorKeyListsOf("throw new ConfigError(keys);\n")).toThrow(
+      /carries no inline key-name array/
+    );
+  });
+
+  it("throws when a ConfigError call names a key that is not a string literal", () => {
+    expect(() => configErrorKeyListsOf('throw new ConfigError(["A_KEY", key]);\n')).toThrow(
+      /names a key that is not a string literal/
+    );
+  });
+
+  it("throws when the inline list names no env key", () => {
+    expect(() => configErrorKeyListsOf("throw new ConfigError([]);\n")).toThrow(
+      /`ConfigError\(\[\]\)` names no env key/
+    );
+  });
+});
