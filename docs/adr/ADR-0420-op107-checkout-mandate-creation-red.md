@@ -123,7 +123,11 @@ lane added and whose header already states that "OP-107 owns the production
 wiring". Two configuration facts are therefore part of this lane's contract:
 
 - `cashfree` joins `PROVIDER_SPECS.PAYMENT_PROVIDER` in
-  `@/server/config/env` (`memory`, `stripe`, **`cashfree`**);
+  `@/server/config/env` (`memory`, `stripe`, **`cashfree`** then; ADR-0998 D2
+  (PR [#997](https://github.com/yahodu/openpic-webapp/pull/997)) removed
+  `stripe` because it built no adapter, so the key now admits
+  `memory | cashfree` — `apps/web/src/server/config/env.ts:152`,
+  `docs/Configuration.md:92`);
 - `CASHFREE_CLIENT_ID`, `CASHFREE_CLIENT_SECRET`, `CASHFREE_API_VERSION` and
   `CASHFREE_WEBHOOK_SECRET` are read for the adapter config, reusing the names
   the OP-105 live-sandbox helper already establishes.
@@ -245,3 +249,26 @@ policy a **dependent** ticket does not continue its parent's range: OP-106 holds
 block. The README table gains an `OP-107 checkout lane` row with
 `Next free = 0421`, and the pool row advances to `0440`+. No number outside the
 block is touched, and the frozen pre-policy numbers are left alone.
+
+## Record correction — 2026-12-01 (docs only)
+
+Appended on card `t_757354ab`, the follow-up of card `t_cabb48ad` whose sweep of
+`docs/adr/` corrected six records in PR
+[#1037](https://github.com/yahodu/openpic-webapp/pull/1037) and found one more
+present-tense spelling of the same class here: §4's provider-selection
+parenthetical "(`memory`, `stripe`, **`cashfree`**)". ADR-0998 D2 (PR
+[#997](https://github.com/yahodu/openpic-webapp/pull/997)) **removed** `stripe`
+from `PAYMENT_PROVIDER` because it built no adapter — dropped, not renamed — so
+the parenthetical is stamped as the set admitted then and the current admission
+is restated. Nothing else in this record is changed: its decision table, pins,
+measured RED evidence and history stand as written, no ADR number is consumed
+and the `docs/adr/README.md` row is byte-identical.
+
+Re-measured at the branch cut on the trunk this correction lands on, never
+copied from the card. `apps/web/src/server/config/env.ts:152` carries
+`{ key: "PAYMENT_PROVIDER", values: ["memory", "cashfree"] }` inside
+`PROVIDER_SPECS` (`:148`-`:154`), and `docs/Configuration.md:92` lists `memory` /
+`cashfree`. The ten `adr-*` guards and `prettier --check` are clean on this
+head, and no file outside `docs/adr/` is touched. This record quotes suite
+counts without naming a head commit and therefore sits on the measured-commit
+exemption list, so the correction deliberately names no commit hash.
