@@ -193,3 +193,67 @@ and the four `Next free` cells read `1003` at this cut and advance to **`1004`**
 spot: the ledger in this directory (this record's row and the four cells) — merge as a
 union keeping the highest value in every cell. The number is re-checked against every
 open PR head immediately before the merge (§9.1 G7).
+
+## Record correction — 2026-12-01 (the mention arm and the golden residue)
+
+Appended on card `t_cdd2b4ae`, the GREEN half of the lane whose RED pin is card
+`t_5d29174d` (decision **Option 2**, recorded on `t_1110620b` by `t_51fb61df`).
+Nothing in §Context, §Decision `D1`–`D6`, §Evidence, §Consequences or
+§Numbering is retracted: the contract those sections state still holds, and the
+figures they carry are corrected below in the order the lane card fixed.
+
+**(a) Measured coverage, shipped and widened.** The rule as shipped on
+`8f7b1f84` measured **508 records, 11 claims, 0 issues**. The widened rule this
+file's guard now enforces measures **508 records, 34 claims, 7 issues**, and
+every one of the seven is a legitimate mention, not a drift.
+
+**(b) The widened contract.** A value is a _mention_, not an admission, when a
+metalinguistic cue in the value's **own clause** governs the token that spells
+it. The measured family is exactly five words — `naming`, `assignment`,
+`echoes`, `spelling`, `written`. The cue must end immediately before the value
+token, with only whitespace and markup between the two, so a cue that governs
+the key, or that sits in a neighbouring clause, clears nothing; a hard wrap is
+joined before the clause is read, so a cue and its value may straddle one. A
+mention is still read as a claim — the arm suppresses the value, not the clause
+— and on the trunk the residue is **exactly seven enumerated legitimate hits**:
+
+```text
+docs/adr/ADR-0998-provider-naming-and-selector-vocabulary.md:MESSAGE_TRANSPORT:ses
+docs/adr/ADR-0998-provider-naming-and-selector-vocabulary.md:MESSAGE_TRANSPORT:ses
+docs/adr/ADR-0998-provider-naming-and-selector-vocabulary.md:QUEUE_PROVIDER:mongo
+docs/adr/ADR-0998-provider-naming-and-selector-vocabulary.md:PAYMENT_PROVIDER:stripe
+docs/adr/ADR-1003-op142-frozen-record-selector-vocabulary-guard.md:MESSAGE_TRANSPORT:ses
+docs/adr/ADR-1003-op142-frozen-record-selector-vocabulary-guard.md:PAYMENT_PROVIDER:stripe
+docs/adr/ADR-1003-op142-frozen-record-selector-vocabulary-guard.md:PAYMENT_PROVIDER:stripe
+```
+
+**(c) The trunk state is seven legitimate mentions, not zero, and the list is a
+golden assertion rather than a production allowlist.** These records name the
+stale vocabulary in a table cell, a context list or an evidence list, where no
+metalinguistic cue exists for the clause-scoped arm to read. The spec asserts
+the residue as an exact `file:key:value` multiset, so a new hit, a lost hit and
+a second claim of the same triple all fail. It is a **golden list**: the helper
+carries no exempt-record list, no exemption parameter and no knowledge of file
+paths, record numbers, section headings or table columns, so a new claim inside
+those very records breaks the count instead of hiding under an exemption.
+
+**(d) Corrected §Evidence figures.** §Evidence records `scannedRecords 507`;
+the measured figure is **508**, because that line was measured before this
+record itself existed — `docs/adr` held 507 in-scope records at `8f50025f` and
+holds 508 from `8f7b1f84`, this file being the 508th. §Evidence records
+`checkedClaims 11`; the widened rule reads **34**, because the arm added at
+`6248859d` counts six claims shapes the shipped rule did not: a `KEY=value`
+stamp beside a declared key with no admission verb, a `PROVIDER_SPECS` property
+reference, a markdown table row, a key-introduced colon list, an
+admission-verb-introduced colon list, and a present-tense `reads` report. The
+mention arm changes neither figure: a mention-bearing clause is still counted.
+
+**(e) Correction to §Consequences, first bullet.** “A record that states a
+present-tense admitted set now has an owner” overstates the reach. The covered
+shapes are the six claim shapes listed in (d), each read against the declared
+vocabulary, plus the five mention cues of (b) for the values they govern. The
+two shapes **not** covered on purpose are: a bare value in a clause whose key
+was named only in a previous clause, and a selector-shaped name that is not in
+`PROVIDER_SPECS` at all. A mention outside the five-word family is likewise not
+covered by (b), which is why the residue of (c) is enumerated rather than
+assumed empty.

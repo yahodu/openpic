@@ -141,6 +141,42 @@ const EXCLUDED_BEFORE =
 /** The same cue after the value: "`ses` is not an admitted value". */
 const EXCLUDED_AFTER = /^[`)\s,]*(?:is|are|was|were)?\s*(?:not|no longer|never)\b/;
 
+/**
+ * The metalinguistic cues the mention arm reads: a clause that names a value
+ * through one of these words is talking about the value's **spelling** — what a
+ * note, a table or a transcript says — and not about what the selector admits.
+ */
+const MENTION_CUE = /\b(?:naming|assignment|echoes|spelling|written)\b/g;
+
+/** What may sit between a cue and the token it governs: whitespace and markup. */
+const CUE_GAP = /^[\s`'"()[\]*_-]*$/;
+
+/**
+ * Whether a metalinguistic cue in the same clause governs `candidate`.
+ *
+ * Clause-scoped by construction: `text` is one clause, so a cue in a
+ * neighbouring clause clears nothing. The cue must end before the token, and
+ * only whitespace and markup may sit between the two, so a cue that governs the
+ * key rather than the value leaves that value reported. A hard wrap is joined
+ * with a space before this runs, so a cue and its value may straddle one.
+ *
+ * @param text - The claim's clause.
+ * @param candidate - A value the clause names.
+ * @returns `true` when the candidate is a mention and contributes no issue.
+ */
+function isMention(text: string, candidate: Candidate): boolean {
+  const before = text.slice(0, candidate.at);
+
+  for (const match of before.matchAll(MENTION_CUE)) {
+    const end = match.index + match[0].length;
+    if (CUE_GAP.test(before.slice(end))) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 /** A `KEY=value` spelling, with or without spaces and quotes around the value. */
 const KEY_VALUE = /([A-Z][A-Z0-9_]{2,})\s*=\s*"?([a-z][a-z0-9-]*)"?/g;
 
@@ -540,7 +576,10 @@ function presentsVocabulary(
  * the shapes {@link presentsVocabulary} names; a negated verb ("does not
  * admit", "no longer admits") is not a claim, and neither is a past-tense one
  * (`admitted`, `accepted`). Inside a claim, a `KEY=value` spelling is
- * attributed to its own key and any other value to the nearest key mention.
+ * attributed to its own key and any other value to the nearest key mention; a
+ * value that a metalinguistic cue in its own clause governs is a mention, not
+ * an admission (see {@link isMention}), so it stays silent while the clause is
+ * still counted.
  *
  * @param records - The records to scan, in any order.
  * @param specs - The declared selectors and their admitted values, from
@@ -586,7 +625,11 @@ export function checkSelectorVocabulary(
       for (const candidate of candidates) {
         const before = clause.text.slice(Math.max(0, candidate.at - 32), candidate.at);
         const after = clause.text.slice(candidate.end, candidate.end + 48);
-        if (EXCLUDED_BEFORE.test(before) || EXCLUDED_AFTER.test(after)) {
+        if (
+          EXCLUDED_BEFORE.test(before) ||
+          EXCLUDED_AFTER.test(after) ||
+          isMention(clause.text, candidate)
+        ) {
           continue;
         }
 
