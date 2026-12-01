@@ -1,0 +1,475 @@
+/**
+ * Guard — a frozen ADR must not state, in the **present tense**, an admitted set
+ * for a `PROVIDER_SPECS` selector that disagrees with
+ * `apps/web/src/server/config/env.ts`.
+ *
+ * The defect class is measured, not imagined: ADR-0998 D2 renamed
+ * `MESSAGE_TRANSPORT`'s `ses` → `novu` and `QUEUE_PROVIDER`'s `mongo` →
+ * `upstash`, and removed `PAYMENT_PROVIDER`'s `stripe` because no adapter was
+ * ever built for it. Ten frozen records kept spelling the old vocabulary in the
+ * present tense, and four review rounds found them **by hand, one record at a
+ * time** (PR #1034 ADR-1000; #1035 ADR-0108; #1037 ADR-0380/-0383/-0680/-0681/
+ * -0682/-0999; #1039 ADR-0384/-0420), each costing a docs-only correction PR.
+ * No guard read `PROVIDER_SPECS` next to `docs/adr/**`.
+ *
+ * The rule and its precise contract live in the spec that pins them,
+ * `apps/web/src/test/unit/adr-selector-vocabulary.test.ts`; this module is the
+ * machinery, and `docs/adr/ADR-1003-op142-frozen-record-selector-vocabulary-guard.md`
+ * is its decision record. Its one design constraint is the same as
+ * `provider-specs.ts`'s: the admitted vocabulary is **read from the
+ * declaration** (`providerSpecs()`), never restated here, so a value added to or
+ * renamed in `env.ts` lands with no edit to this file — a second copy would be
+ * the same drift with a new home.
+ *
+ * This module opens no new `fs` call site: it reads the directory and the files
+ * only through `readDirectoryEntries` and `readTextFile`, the two wrappers
+ * `adr-source-references.ts` exposes, so the security preset keeps one warning
+ * per API instead of one per sweep.
+ */
+
+import { join } from "node:path";
+
+import { IN_SCOPE_ADR_NAME_PATTERN, compareStrings } from "./adr-guard-types.js";
+import type { SourceFileText } from "./adr-guard-types.js";
+import { readDirectoryEntries, readTextFile } from "./adr-source-references.js";
+import { providerSpecs } from "./provider-specs.js";
+import type { ProviderSpec } from "./provider-specs.js";
+
+/** One named value that the key the claim is about does not admit. */
+export interface SelectorVocabularyIssue {
+  /** Always `"unadmitted-selector-value"`. */
+  code: "unadmitted-selector-value";
+
+  /** Repo-relative POSIX path of the record carrying the claim. */
+  file: string;
+
+  /** 1-based line on which the claim's clause starts. */
+  line: number;
+
+  /** The `PROVIDER_SPECS` key the claim is about, e.g. `PAYMENT_PROVIDER`. */
+  key: string;
+
+  /** The value the claim names that the key does not admit, e.g. `stripe`. */
+  value: string;
+}
+
+/** The report shape returned by both entry points. */
+export interface SelectorVocabularyResult {
+  /** `true` exactly when {@link SelectorVocabularyResult.issues} is empty. */
+  ok: boolean;
+
+  /** One entry per unadmitted value, sorted by file, line, key, then value. */
+  issues: SelectorVocabularyIssue[];
+
+  /** Records swept, so "no issues" can never be a vacuous pass. */
+  scannedRecords: number;
+
+  /** Present-tense admitted-set claims read — the rule fired this many times. */
+  checkedClaims: number;
+}
+
+/** One clause of prose: its text, and the 1-based line it starts on. */
+interface Clause {
+  /** The clause's prose, with every double-quoted span blanked out. */
+  text: string;
+
+  /** 1-based line of the clause's first character. */
+  line: number;
+}
+
+/** One value-shaped token a clause names, and the offsets of the spelling. */
+interface Candidate {
+  /** The value as written, e.g. `stripe`. */
+  value: string;
+
+  /** Offset of the start of the spelling that names it. */
+  at: number;
+
+  /** Offset just past that spelling. */
+  end: number;
+
+  /** The key it spells out explicitly, when the spelling is `KEY=value`. */
+  key?: string;
+}
+
+/** The sentence-ending characters that end a clause. */
+const CLAUSE_BOUNDARY = /[.;:!?]|,\s+(?:and|but|so|while|whereas|yet|nor|which|then)\s+/;
+
+/** A heading line — a subject that never lends itself to the paragraph below. */
+const HEADING_LINE = /^\s*#{1,6}\s/;
+
+/** The opening or closing line of a fenced code block. */
+const FENCE_LINE = /^\s*(`{3,}|~{3,})(.*)$/;
+
+/**
+ * A present-tense admission verb. The past-tense forms (`admitted`,
+ * `accepted`, …) deliberately do not match: a record that stamps the vocabulary
+ * **as history** is not making a present claim.
+ */
+const PRESENT_ADMISSION =
+  /\b(admits|admit|accepts|accept|supports|support|allows|allow|permits|permit)\b/g;
+
+/** A negation in front of the verb — "does not admit", "no longer admits". */
+const NEGATION = /\b(not|never|no longer)\s+$/;
+
+/**
+ * A cue in front of a named value that says the value is **not** the admission:
+ * a negation, the source of a replacement ("from `stripe`"), or a removal.
+ */
+const EXCLUDED_BEFORE =
+  /\b(not|never|nor|no longer|from|instead of|rather than|replac(?:es|ed|ing)|remov(?:es|ed|ing)|drop(?:s|ped|ping)?|excluding|except)\s*$/;
+
+/** The same cue after the value: "`ses` is not an admitted value". */
+const EXCLUDED_AFTER = /^[`)\s,]*(?:is|are|was|were)?\s*(?:not|no longer|never)\b/;
+
+/** A `KEY=value` spelling, with or without spaces and quotes around the value. */
+const KEY_VALUE = /([A-Z][A-Z0-9_]{2,})\s*=\s*"?([a-z][a-z0-9-]*)"?/g;
+
+/** One inline code span's content. */
+const CODE_SPAN = /`([^`\n]+)`/g;
+
+/** A single value-shaped token, e.g. `cashfree`. */
+const BARE_VALUE = /^[a-z][a-z0-9-]*$/;
+
+/** A `|`-separated list of value-shaped tokens, read without a nested quantifier. */
+function pipeValues(content: string): string[] | null {
+  if (!content.includes("|")) {
+    return null;
+  }
+
+  const parts = content.split("|").map((part) => part.trim());
+
+  return parts.every((part) => BARE_VALUE.test(part)) ? parts : null;
+}
+
+/** Whether `char` can be part of an environment-variable name. */
+function isNameChar(char: string | undefined): boolean {
+  return char !== undefined && /[A-Z0-9_]/.test(char);
+}
+
+/**
+ * Replace every double-quoted span in `text` with spaces, keeping the text's
+ * length and its line breaks.
+ *
+ * An attributed quotation is another author's words — a record that reports the
+ * stale claim of an earlier revision, as `ADR-0999` and `ADR-0384` do, is not
+ * making that claim itself. Both the straight (`"…"`) and the typographic
+ * (`“…”`) pair are read: records use both. Blanking rather than deleting keeps
+ * every later offset, and therefore every line number, unchanged.
+ *
+ * @param text - One record's prose.
+ * @returns The same prose with each quoted span blanked out.
+ */
+function blankQuotations(text: string): string {
+  const quoted = text.replace(/"[^"]*"/g, (span: string) => span.replace(/[^\n]/g, " "));
+
+  return quoted.replace(/“[^”]*”/g, (span: string) => span.replace(/[^\n]/g, " "));
+}
+
+/**
+ * The indexes of the lines that belong to a matched fenced code block, both
+ * delimiter lines included. An unmatched opening fence is not a fence: its lines
+ * stay prose, so one dropped closing delimiter cannot silence the rest of a
+ * record.
+ *
+ * @param lines - The record's lines, without newlines.
+ * @returns The 0-based indexes of every fenced line.
+ */
+function fencedLineIndexes(lines: readonly string[]): Set<number> {
+  const fenced = new Set<number>();
+  let open: { marker: string; length: number; start: number } | null = null;
+
+  for (const [index, line] of lines.entries()) {
+    const match = FENCE_LINE.exec(line);
+    const run = match?.[1] ?? "";
+    const marker = run.slice(0, 1);
+
+    if (open === null) {
+      if (match !== null) {
+        open = { marker, length: run.length, start: index };
+      }
+      continue;
+    }
+
+    const closes =
+      match !== null &&
+      marker === open.marker &&
+      run.length >= open.length &&
+      (match[2] ?? "").trim() === "";
+
+    if (closes) {
+      for (let at = open.start; at <= index; at += 1) {
+        fenced.add(at);
+      }
+      open = null;
+    }
+  }
+
+  return fenced;
+}
+
+/**
+ * Split one record into the clauses the rule reads.
+ *
+ * A clause ends at `.`, `;`, `:`, `!` or `?`; at a blank line; at a heading
+ * line; and at a fenced block's edges. A single line break is a **soft** break:
+ * records are hard-wrapped at 100 columns, so a key and its values routinely sit
+ * on different lines of one clause and must still be read together. Fenced lines
+ * are code, not prose, and are dropped.
+ *
+ * @param text - One record's whole markdown.
+ * @returns Every prose clause, in document order.
+ */
+function clausesOf(text: string): Clause[] {
+  const lines = text.split("\n");
+  const fenced = fencedLineIndexes(lines);
+  const clauses: Clause[] = [];
+  let buffer = "";
+  let bufferLine = 1;
+
+  const flush = (): void => {
+    const clause = blankQuotations(buffer.trim());
+    if (clause.trim() !== "") {
+      clauses.push({ text: clause, line: bufferLine });
+    }
+    buffer = "";
+  };
+
+  for (const [index, line] of lines.entries()) {
+    if (fenced.has(index) || line.trim() === "" || HEADING_LINE.test(line)) {
+      flush();
+      continue;
+    }
+
+    let rest = line;
+    for (
+      let boundary = CLAUSE_BOUNDARY.exec(rest);
+      boundary !== null;
+      boundary = CLAUSE_BOUNDARY.exec(rest)
+    ) {
+      const piece = rest.slice(0, boundary.index + boundary[0].length);
+      if (buffer === "") {
+        bufferLine = index + 1;
+      }
+      buffer += piece;
+      flush();
+      rest = rest.slice(boundary.index + boundary[0].length);
+    }
+
+    if (rest.trim() !== "") {
+      if (buffer === "") {
+        bufferLine = index + 1;
+      }
+      buffer += `${rest} `;
+    }
+  }
+
+  flush();
+
+  return clauses;
+}
+
+/**
+ * Every occurrence of a declared key in `clause`, in text order. A key matches
+ * only as a whole name: `PAYMENT_PROVIDER` matches, and a longer identifier that
+ * merely contains it does not.
+ *
+ * @param clause - One clause's text.
+ * @param keys - The declared selector names.
+ * @returns Each key occurrence with its offset.
+ */
+function keyOccurrences(clause: string, keys: readonly string[]): { key: string; at: number }[] {
+  const found: { key: string; at: number }[] = [];
+
+  for (const key of keys) {
+    for (let at = clause.indexOf(key); at !== -1; at = clause.indexOf(key, at + key.length)) {
+      if (!isNameChar(clause[at - 1]) && !isNameChar(clause[at + key.length])) {
+        found.push({ key, at });
+      }
+    }
+  }
+
+  return found.sort((left, right) => left.at - right.at);
+}
+
+/**
+ * The declared key nearest to `at` in the clause's own list of key occurrences.
+ *
+ * @param occurrences - The clause's key occurrences, in text order.
+ * @param at - Offset of the value being attributed.
+ * @returns The nearest key.
+ */
+function nearestKey(occurrences: readonly { key: string; at: number }[], at: number): string {
+  let best = occurrences[0] as { key: string; at: number };
+  for (const occurrence of occurrences) {
+    if (Math.abs(occurrence.at - at) < Math.abs(best.at - at)) {
+      best = occurrence;
+    }
+  }
+
+  return best.key;
+}
+
+/**
+ * The value-shaped candidates a clause names, with the offsets of each spelling.
+ *
+ * Two spellings are read: an inline code span that is a bare value or a
+ * `|`-separated list of them, and a `KEY=value` assignment. A span that is not
+ * value-shaped (a path, a count, a sentence) contributes nothing, which is what
+ * keeps ordinary prose out of the rule.
+ *
+ * @param clause - One clause's text.
+ * @returns Each candidate value with its spelling's offsets and, when the
+ *   spelling names it, its explicit key.
+ */
+function candidatesOf(clause: string): Candidate[] {
+  const candidates: Candidate[] = [];
+
+  for (const match of clause.matchAll(KEY_VALUE)) {
+    const key = match[1];
+    const value = match[2];
+    if (key !== undefined && value !== undefined) {
+      const at = match.index;
+      candidates.push({ value, at, end: at + match[0].length, key });
+    }
+  }
+
+  for (const match of clause.matchAll(CODE_SPAN)) {
+    const content = (match[1] ?? "").trim();
+    const at = match.index;
+    const end = at + match[0].length;
+    if (BARE_VALUE.test(content)) {
+      candidates.push({ value: content, at, end });
+      continue;
+    }
+    const parts = pipeValues(content);
+    if (parts !== null) {
+      for (const part of parts) {
+        candidates.push({ value: part, at, end });
+      }
+    }
+  }
+
+  return candidates;
+}
+
+/**
+ * Check that no clause of `records` states, in the present tense, an admitted
+ * set for a declared selector that disagrees with `specs`. Pure — it never
+ * touches the filesystem, so the rule is testable without fixtures on disk.
+ *
+ * A clause is a claim only when it carries a present-tense admission verb and
+ * names at least one declared key; a negated verb ("does not admit", "no longer
+ * admits") is not a claim, and neither is a past-tense one (`admitted`,
+ * `accepted`). Inside a claim, a `KEY=value` spelling is attributed to its own
+ * key and any other value to the nearest key mention.
+ *
+ * @param records - The records to scan, in any order.
+ * @param specs - The declared selectors and their admitted values, from
+ *   `providerSpecs()` or a narrowed copy of it.
+ * @returns `ok: true` with no issues when every claim matches the declaration.
+ * @example
+ * ```ts
+ * checkSelectorVocabulary(
+ *   [{ path: "docs/adr/ADR-9001-a.md", text: "`PAYMENT_PROVIDER` admits `memory | stripe`." }], // adr-fixture: synthetic record number
+ *   providerSpecs()
+ * );
+ * // { ok: false, issues: [{ code: "unadmitted-selector-value", key: "PAYMENT_PROVIDER", value: "stripe", … }], … }
+ * ```
+ */
+export function checkSelectorVocabulary(
+  records: readonly SourceFileText[],
+  specs: readonly ProviderSpec[]
+): SelectorVocabularyResult {
+  const valuesByKey = new Map(specs.map((spec) => [spec.key, new Set(spec.values)]));
+  const keys = specs.map((spec) => spec.key);
+  const issues: SelectorVocabularyIssue[] = [];
+  let checkedClaims = 0;
+
+  for (const record of records) {
+    for (const clause of clausesOf(record.text)) {
+      const occurrences = keyOccurrences(clause.text, keys);
+      if (occurrences.length === 0) {
+        continue;
+      }
+
+      const verbs = [...clause.text.matchAll(PRESENT_ADMISSION)].filter(
+        (match) => !NEGATION.test(clause.text.slice(0, match.index))
+      );
+      if (verbs.length === 0) {
+        continue;
+      }
+
+      checkedClaims += 1;
+      const reported = new Set<string>();
+
+      for (const candidate of candidatesOf(clause.text)) {
+        const before = clause.text.slice(Math.max(0, candidate.at - 32), candidate.at);
+        const after = clause.text.slice(candidate.end, candidate.end + 48);
+        if (EXCLUDED_BEFORE.test(before) || EXCLUDED_AFTER.test(after)) {
+          continue;
+        }
+
+        const key = candidate.key ?? nearestKey(occurrences, candidate.at);
+        const admitted = valuesByKey.get(key);
+        if (admitted === undefined || admitted.has(candidate.value)) {
+          continue;
+        }
+
+        const signature = `${key}\u0000${candidate.value}`;
+        if (reported.has(signature)) {
+          continue;
+        }
+        reported.add(signature);
+        issues.push({
+          code: "unadmitted-selector-value",
+          file: record.path,
+          line: clause.line,
+          key,
+          value: candidate.value,
+        });
+      }
+    }
+  }
+
+  issues.sort(
+    (left, right) =>
+      compareStrings(left.file, right.file) ||
+      left.line - right.line ||
+      compareStrings(left.key, right.key) ||
+      compareStrings(left.value, right.value)
+  );
+
+  return { ok: issues.length === 0, issues, scannedRecords: records.length, checkedClaims };
+}
+
+/**
+ * Apply {@link checkSelectorVocabulary} to a real working tree: read every
+ * in-scope record under `<root>/docs/adr`.
+ *
+ * The default `specs` is `providerSpecs()`, which parses the declaration out of
+ * `apps/web/src/server/config/env.ts`, so the sweep follows the tree it runs in
+ * — a worktree, the shared checkout or a CI clone — and a rename lands with no
+ * edit to the spec.
+ *
+ * @param root - Absolute path to the repository root.
+ * @returns The same report shape as {@link checkSelectorVocabulary}.
+ * @throws If `<root>/docs/adr` cannot be read — a wrong root must fail loudly
+ *   instead of sweeping nothing and reporting a vacuous pass.
+ */
+export function checkRepositorySelectorVocabulary(
+  root: string,
+  specs: readonly ProviderSpec[] = providerSpecs()
+): SelectorVocabularyResult {
+  // The directory read comes first on purpose: a bad root throws here, before
+  // any record is read, so "nothing to report" can never be a false pass.
+  const records: SourceFileText[] = readDirectoryEntries(join(root, "docs/adr"))
+    .filter((entry) => entry.isFile() && IN_SCOPE_ADR_NAME_PATTERN.test(entry.name))
+    .map((entry) => ({
+      path: `docs/adr/${entry.name}`,
+      text: readTextFile(join(root, "docs/adr", entry.name)),
+    }))
+    .sort((left, right) => compareStrings(left.path, right.path));
+
+  return checkSelectorVocabulary(records, specs);
+}
