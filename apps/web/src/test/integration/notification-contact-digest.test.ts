@@ -117,7 +117,10 @@ const T0 = fixtureInstant("00:00:00.000Z");
 /** The clock the fan-out runs against. */
 const fanOutClock = fixedClock(T0);
 
-/** The environment this suite boots with: the Svix secret the receipt route reads. */
+/**
+ * The environment this suite boots with: the Svix secret the transport factory
+ * (`getMessageTransport()`) reads and injects into the receipt adapter.
+ */
 const RECEIPT_ENV: Record<string, string> = {
   MESSAGE_TRANSPORT: "memory",
   NOVU_WEBHOOK_SECRET: TEST_NOVU_WEBHOOK_SECRET,
