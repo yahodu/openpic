@@ -304,8 +304,8 @@ by the shipped four names:
 
 Two measured reasons drive the re-scope. First, the token is **issued by the
 Upstash account**, so a capability-named credential is exactly the shape D1 and
-§Rejected alternatives reject. Second, both adapters send `authorization: Bearer
-<token>` over **HTTPS to an Upstash REST endpoint**
+§Rejected alternatives reject. Second, both adapters send an
+`authorization: Bearer <token>` header over **HTTPS to an Upstash REST endpoint**
 (`rate-limit/adapters/upstash.ts:85`, `adapters/upstash-queue.ts:103`), so
 `_REDIS_URL` would name a protocol this application does not speak.
 
