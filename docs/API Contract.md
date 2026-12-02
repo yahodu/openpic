@@ -3482,7 +3482,8 @@ Auth `internal` · Optional — for workers that prefer not to write `processing
       "quality": { "faceCount": 1, "accepted": true },
       "liveness": { "passed": true, "score": 0.91 },
       "matchesCreated": 38,
-      "matchRunStartedAt": "2026-09-25T09:18:00.000Z"
+      "matchRunStartedAt": "2026-09-25T09:18:00.000Z",
+      "durationMs": 900
     }
   ]
 }
