@@ -1,3 +1,9 @@
+## [1.94.0](https://github.com/yahodu/openpic-webapp/compare/v1.93.0...v1.94.0) (2026-12-02)
+
+### Features
+
+- **identity:** OP-141 add the WhatsApp capability probe and push token endpoints ([#1051](https://github.com/yahodu/openpic-webapp/issues/1051)) ([d20dd4f](https://github.com/yahodu/openpic-webapp/commit/d20dd4f609ecdd7e448f0048969b5cbe9f928146))
+
 ## [1.93.0](https://github.com/yahodu/openpic-webapp/compare/v1.92.0...v1.93.0) (2026-12-02)
 
 ### Features
