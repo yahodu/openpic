@@ -39,6 +39,14 @@
  *   confirmed before its worker ran stays `processing`; only the report can
  *   write `status: ready`, `matchCount` and `lastMatchRunAt`. The watermark is
  *   the run's own `matchRunStartedAt`, never the report instant (§10.3.3).
+ * - **`durationMs` is one fact of `processing` on both arms.** Schema §18.2
+ *   gives `event_images` and `selfies` an identical `processing` sub-document
+ *   and lists `durationMs` on it, and the worker's own JSON carries it on both
+ *   item kinds, so D1 pins the selfie arm to the same accept-and-write rule the
+ *   image arm already had: an optional non-negative integer in, the reported
+ *   milliseconds out, `null` when the item reports none. The values the image
+ *   arm refuses (`-1`, `1.5`) are refused here too, with the same
+ *   `validation_failed` (422) envelope.
  *
  * The four routes are `POST` only: the worker writes, it never reads back.
  *
@@ -884,6 +892,175 @@ describe("when the worker reports a selfie outcome", () => {
     expect(entry).not.toHaveProperty("embedding");
     expect(entry).not.toHaveProperty("email");
     expect(entry).not.toHaveProperty("phone");
+  });
+});
+
+/* ────────── D1: the selfie arm carries its own duration (§18.2) ──────────── */
+
+/**
+ * Schema §18.2 gives `event_images` and `selfies` **one** `processing` shape,
+ * and `durationMs` is on that shape. The image arm has always accepted an
+ * optional non-negative integer and written it (`… ?? null`); the selfie arm
+ * accepted the key and dropped it, because a plain `z.object` strips what it
+ * does not declare and the selfie `$set` had no such path. A selfie that
+ * reports `durationMs: 900` was therefore answered `applied: 1` while the
+ * durable row kept `null` — a silently lossy wire, and the thing D1 refuses to
+ * let stand now that the worker's own JSON carries the field on both item
+ * kinds.
+ *
+ * Four facts are pinned, one case each:
+ *
+ * - **A reported duration lands** on `selfies.processing.durationMs`.
+ * - **An absent duration clears the slot**, including a value an earlier
+ *   attempt left behind: that is the `?? null` write, not only the schema key.
+ *   A selfie is submitted with `durationMs: null`, so the absent-field case on
+ *   a freshly submitted row would pass without any write at all — the
+ *   stale-`4200` row is what makes this pin load-bearing.
+ * - **The image arm is unchanged.** "marks the image done when the reporter
+ *   holds the lease" above still reads `3400` back; that case is this arm's
+ *   regression pin and is left exactly as it was.
+ * - **The selfie arm mirrors the image arm's constraint.** `-1` and `1.5` are
+ *   refused by body validation — `422 validation_failed`, the offending field
+ *   named — before the handler runs, so no row is touched. The envelope is the
+ *   one the image arm already answers for the same two values.
+ */
+
+/** A duration an earlier attempt left on the row, in ms. */
+const STALE_DURATION_MS = 4_200;
+
+describe("when a selfie item reports its processing duration", () => {
+  it("D1: records the reported durationMs on the selfie row", async () => {
+    const fixture = await submittedSelfie("op157-selfie-duration", "op157-selfie-duration");
+    await claimSelfie(fixture.selfieId, LEASEHOLDER);
+
+    const response = await workerReportHandler(
+      signedPost(REPORT_PATH, {
+        workerId: LEASEHOLDER,
+        items: [
+          {
+            kind: "selfie",
+            id: fixture.selfieId,
+            outcome: "done",
+            quality: { faceCount: 1, accepted: true },
+            durationMs: 900,
+          },
+        ],
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(await bodyOf(response, 200, "POST internal worker/report")).toEqual({
+      applied: 1,
+      leaseLost: 0,
+      rejected: [],
+    });
+
+    const stored = await selfieRow(fixture.selfieId);
+    expect(stored?.processing?.durationMs).toBe(900);
+  });
+
+  it("D1: leaves the duration null when the item reports none", async () => {
+    const fixture = await submittedSelfie("op157-duration-absent", "op157-duration-absent");
+    await claimSelfie(fixture.selfieId, LEASEHOLDER);
+
+    const response = await workerReportHandler(
+      signedPost(REPORT_PATH, {
+        workerId: LEASEHOLDER,
+        items: [
+          {
+            kind: "selfie",
+            id: fixture.selfieId,
+            outcome: "done",
+            quality: { faceCount: 1, accepted: true },
+          },
+        ],
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(await bodyOf(response, 200, "POST internal worker/report")).toEqual({
+      applied: 1,
+      leaseLost: 0,
+      rejected: [],
+    });
+
+    const stored = await selfieRow(fixture.selfieId);
+    expect(stored?.processing?.durationMs).toBeNull();
+  });
+
+  it("D1: clears a stale duration from an earlier attempt when the item reports none", async () => {
+    const fixture = await submittedSelfie("op157-duration-stale", "op157-duration-stale");
+    // A retried item: attempt 1 timed the run and left its number behind, and
+    // the claim of attempt 2 does not touch the slot. A report that carries no
+    // duration for this attempt must not leave the previous attempt's number
+    // standing as if it described this one.
+    await app.db
+      .collection(COLLECTIONS.selfies)
+      .updateOne(
+        { _id: new ObjectId(fixture.selfieId) },
+        { $set: { "processing.durationMs": STALE_DURATION_MS } }
+      );
+    await claimSelfie(fixture.selfieId, LEASEHOLDER);
+
+    const response = await workerReportHandler(
+      signedPost(REPORT_PATH, {
+        workerId: LEASEHOLDER,
+        items: [
+          {
+            kind: "selfie",
+            id: fixture.selfieId,
+            outcome: "done",
+            quality: { faceCount: 1, accepted: true },
+          },
+        ],
+      })
+    );
+
+    expect(response.status).toBe(200);
+    expect(await bodyOf(response, 200, "POST internal worker/report")).toEqual({
+      applied: 1,
+      leaseLost: 0,
+      rejected: [],
+    });
+
+    const stored = await selfieRow(fixture.selfieId);
+    expect(stored?.processing?.durationMs).toBeNull();
+  });
+
+  it.each([
+    { label: "a negative duration", durationMs: -1, issueCode: "too_small" },
+    { label: "a fractional duration", durationMs: 1.5, issueCode: "invalid_type" },
+  ])("D1: refuses $label with a validation refusal and writes nothing", async (row) => {
+    const fixture = await submittedSelfie("op157-duration-refused", "op157-duration-refused");
+    await claimSelfie(fixture.selfieId, LEASEHOLDER);
+
+    const response = await workerReportHandler(
+      signedPost(REPORT_PATH, {
+        workerId: LEASEHOLDER,
+        items: [
+          {
+            kind: "selfie",
+            id: fixture.selfieId,
+            outcome: "done",
+            quality: { faceCount: 1, accepted: true },
+            durationMs: row.durationMs,
+          },
+        ],
+      })
+    );
+
+    expect(response.status).toBe(422);
+    expect(await errorBody(response)).toMatchObject({
+      code: "validation_failed",
+      message: "The request body is invalid.",
+      details: { fields: [{ path: "items.0.durationMs", code: row.issueCode }] },
+    });
+
+    // Validation runs before the handler, so the held lease is untouched: the
+    // row is still the one the worker claimed.
+    const stored = await selfieRow(fixture.selfieId);
+    expect(stored?.processing?.status).toBe("processing");
+    expect(stored?.processing?.durationMs).toBeNull();
   });
 });
 

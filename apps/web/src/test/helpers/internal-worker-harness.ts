@@ -457,6 +457,7 @@ export interface SelfieRow {
   readonly processing?: {
     readonly status?: string;
     readonly workerId?: string;
+    readonly durationMs?: number | null;
     readonly lastError?: { readonly code?: string } | null;
   };
 }
