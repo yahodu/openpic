@@ -248,3 +248,45 @@ cancelled workflow whose replacement never started — passes with no evidence a
 all, and a reader of the PR cannot tell a superseded run from a hole. The
 accepted rule bounds the exemption to one shape (a `SUCCESS` run of the same
 workflow at the same SHA) and makes the lander publish the two run ids.
+
+## Review sign-off (round 1, artifact lens) — 2026-12-02
+
+**Verdict: APPROVED WITH FINDINGS** by `openpic-webapp-reviewer` (card `t_967c10d2`, OP-157 follow-up DOCS). No Critical or High finding. **Nothing in this record is retracted**: §Decision and §Amendment stand as merged, and every figure below was re-measured on `origin/main` instead of taken from the implementer's handoff.
+
+### Scope
+
+- **Two PRs, both merged:** PR #1048 head `c94586b2` → squash `78a50cb1`, tree `73f25daa`, merged 2026-12-02T11:23:56Z; PR #1049 head `ba869a5f` → squash `20090574`, tree `c5894ac3`, merged 2026-12-02T11:34:42Z.
+- **Both squashes are ancestors of `origin/main`** (`git merge-base --is-ancestor` exits 0 for each), and the two are linear: `20090574`'s parent is `78a50cb1`, whose parent is `58a42718`.
+- **The change is exactly two paths** over `58a42718..20090574`: `docs/CONVENTIONS.md` (`+12/−3`) and this record (`+45/−4`), `git diff --stat` reading `2 files changed, 57 insertions(+), 7 deletions(-)`; no third path moves.
+- **No number is minted and the ledger row is byte-identical:** `git diff --stat 78a50cb1^ 78a50cb1 -- docs/adr/README.md` and the same range for `20090574` are both empty, so this record's own row in `docs/adr/README.md` carries no hunk; the trunk `20090574` holds 508 records and the landing base `3b5b419a` holds 510, each with an empty duplicate-number sweep.
+
+### Reproduced, not taken from the handoff
+
+- **The retired prohibition is gone:** the regex the review used — the word `no`, one character, `CANCELLED`, one character — exits 1 on both `docs/CONVENTIONS.md` and this record at `20090574`.
+- **Both citations occur once each in both files:** `2054`, `2055`, `#1047` and `#1032` each appear exactly once in `docs/CONVENTIONS.md` and once in this record, so §9.1 and §Amendment point at the same evidence.
+- **Formatting:** `prettier --check` is clean on both files at `20090574`.
+- **Guards on the trunk:** `adr-gate-conditions` and `adr-numbering` read **50 passed (50)** over 2 files at `20090574` — the same 50 at the landing base `3b5b419a`, where the `adr-*` family reads **477 passed (477)** over 12 files.
+- **Every check is `pass` at both heads:** 15 of 15 check-runs `success` and none `CANCELLED` on `c94586b2`, and the same on `ba869a5f`.
+- **The measurement is stable from the API, not from the record:** `gh api "repos/yahodu/openpic-webapp/actions/runs?head_sha=efede9b1…"` returns `PR Checks` **2054** `cancelled` 10:11:51Z → 10:12:12Z and **2055** `success` 10:12:07Z → 10:17:02Z, and PR #1032 at head `3199c1a4` (merged 2026-12-01T08:19:09Z) carries **6** `CANCELLED` rollup entries against 15 `SUCCESS`.
+
+### The rollup count is a pre-merge measurement (finding F1 — recorded; nothing above changes)
+
+- **§Amendment's "20 entries: 17 `SUCCESS` and 3 `CANCELLED`" stays as written.** It is the value a lander read before the merge, and an entry created after the merge cannot make it wrong.
+- **A re-read of the same head today returns 21 entries: 18 `SUCCESS` and 3 `CANCELLED`.** The extra entry is `notify-discord` from the `Notify Discord on PR Close` workflow — run **886**, created at 10:44:53Z, its check-run written at 10:44:56Z — on `efede9b1`, four and seven seconds after the merge at 10:44:49Z, so it did not exist in any pre-merge read.
+- **The stable evidence is the two run ids, not the total.** 2054 is the cancelled run and 2055 the `SUCCESS` run at the same SHA; re-read those two numbers, and the rule holds whatever the rollup grows to.
+- **Nothing in §Decision, §Amendment or §9.1 is retracted.** The amended rule reads the gating names and the run ids, and no sentence of it depends on the entry count.
+
+### Findings routed beyond the pinned criteria
+
+- **F2 (Medium) and F3 (Low) → card `t_36539c6c`** (TEST, in flight at the time of writing; cited by card id because its own record may take a number while its PR is open). F2: no guard pins that §9.1 G2 and this record's §2 G2 state one rule — `adr-gate-conditions` pins a stated count and its window (invariant viii), not the clause text, so the two statements can drift apart while both still count seven. F3: the §9.1 run-id read (`gh api "…/actions/runs?head_sha=$SHA"`) is unpinned, so it can be deleted while the prose still demands two run ids in the PR.
+- **What the routed guard will pin:** the two G2 bullets asserted against one rule text, and the `actions/runs?head_sha=` read required to survive in the §9.1 command block, so neither clause can be softened without a red spec.
+- **F4 (Info) and F5 (Info) — recorded, no card:** the §Evidence sentence lost the clause that G2's stricter reading held (the amended G2 no longer reads every entry, so the clause had to go), and the two G2 bullets are deliberately not byte-identical because §9.1 carries the measurement sentence. Both are behaviour-neutral.
+
+### Post-review status (2026-12-02)
+
+At review time `t_36539c6c` was the only follow-up routed from this sign-off, and no other card was. It has
+since landed: PR #1050, head `0da0d4c7` → squash `79d1cf25` (2026-12-02T19:34:45Z), which adds invariant
+(ix) — `checkGateRuleParity` in `adr-gate-rule-parity.ts`, pinned by `adr-gate-rule-parity.test.ts` — and
+records it as §13 of [ADR-0302](ADR-0302-adr-number-guard-contract.md), the guard's one invariant table.
+F2 and F3 are therefore closed by a spec that reddens on drift, not by prose; F4 and F5 stay info-only, and
+no finding re-opens the decision. Measured at the landing base `3b5b419a`.
