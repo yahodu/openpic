@@ -191,7 +191,9 @@ and paste the output into the PR:
   exists at the same SHA — a superseded run is not missing evidence, because
   `.github/workflows/pr_checks.yml` cancels its in-flight run when an `edited`
   event arrives at the same SHA. A lander that relies on this quotes **both** run
-  ids in the PR.
+  ids in the PR. Measured on PR #1047: `PR Checks` run 2054 was cancelled at
+  10:12:12Z and run 2055, started at the same head `efede9b1`, was `SUCCESS`;
+  PR #1032 is the standing precedent.
 - **G3** the gating name set is present on the head: `ci`, `audit`, `audit-dev`,
   `secret-scan`, `lint`, `unit_test`, `test_coverage`, `env-changes`,
   `validate-branch-name`, `validate-pr-title`,
