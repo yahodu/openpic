@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describe, expect, it } from "vitest";
@@ -55,13 +55,19 @@ const CONTRACT_IDEMPOTENT_ROUTE = /^(GET|POST|PUT|PATCH|DELETE) (\/\S+)$/gm;
 /**
  * Read every `route.ts` under the app directory into a completeness-check input.
  *
+ * Only a file whose basename is **exactly** `route.ts` is a route module. A
+ * suffix match would also collect `_lib/*-route.ts` helpers
+ * (`internal/cron/_lib/run-cron-route.ts`, `run-billing-cron-route.ts`), which
+ * have no pipeline surface; the checker would then demand a registration for
+ * each and a GREEN could satisfy it with a phantom entry.
+ *
  * @returns One entry per route file, with the handlers it exports.
  */
 function readRouteFiles(): RouteSourceFile[] {
   const files: RouteSourceFile[] = [];
 
   for (const entry of readdirSync(appDirectory, { recursive: true, encoding: "utf8" })) {
-    if (!entry.endsWith("route.ts")) {
+    if (basename(entry) !== "route.ts") {
       continue;
     }
     const absolute = join(appDirectory, entry);
@@ -116,6 +122,23 @@ describe("the route registry against app/api/v1", () => {
     expect(ROUTE_REGISTRY.map((registration) => registration.route).sort()).toEqual(
       routeFiles.map((route) => routeTemplateFromFile(route.file)).sort()
     );
+  });
+
+  it("enumerates only files named exactly route.ts, never a *-route.ts helper", () => {
+    const entries = readdirSync(appDirectory, { recursive: true, encoding: "utf8" });
+    const exactRouteModules = entries
+      .filter((entry) => basename(entry) === "route.ts")
+      .map((entry) => entry.split("\\").join("/"))
+      .sort();
+
+    // The tree also holds `_lib/*-route.ts` helpers, so a suffix match returns
+    // more entries than the route modules and would let a GREEN register the
+    // helpers to satisfy the case above.
+    expect(
+      readRouteFiles()
+        .map((route) => route.file.slice("apps/web/src/app/".length))
+        .sort()
+    ).toEqual(exactRouteModules);
   });
 
   it("cites only contract sections that exist as headings", () => {

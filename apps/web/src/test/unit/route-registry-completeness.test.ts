@@ -171,6 +171,25 @@ describe("routeTemplateFromFile", () => {
   ])("turns $name into the pipeline's colon template", ({ file, template }) => {
     expect(routeTemplateFromFile(file)).toBe(template);
   });
+
+  it.each([
+    {
+      name: "a cron helper module",
+      file: "apps/web/src/app/api/v1/internal/cron/_lib/run-cron-route.ts",
+    },
+    {
+      name: "a billing helper module",
+      file: "apps/web/src/app/api/v1/internal/cron/_lib/run-billing-cron-route.ts",
+    },
+  ])("answers an empty template for $name, whose basename is not route.ts", ({ file }) => {
+    // Only a file named exactly `route.ts` is a route module. `_lib/*-route.ts`
+    // helpers end with the same four characters, so a suffix match would hand
+    // the enumeration two entries that have no pipeline surface — and a GREEN
+    // could then satisfy the real-tree conformance case with two phantom
+    // registrations. The empty template keeps such a file out of the
+    // `/api/v1` filter and out of the checker's inputs.
+    expect(routeTemplateFromFile(file)).toBe("");
+  });
 });
 
 describe("checkRouteRegistry", () => {
@@ -209,6 +228,17 @@ describe("checkRouteRegistry", () => {
   it("ignores route files outside the /api/v1 surface", () => {
     const routes = [
       makeRouteFile("apps/web/src/app/api/auth/[...all]/route.ts", ["GET", "POST"]),
+      makeRouteFile("apps/web/src/app/api/v1/fixtures/widgets/route.ts"),
+    ];
+
+    expect(codesOf(routes, [makeRegistration()])).toEqual([]);
+  });
+
+  it("ignores a file whose basename is not exactly route.ts", () => {
+    // `_lib/run-cron-route.ts` is a helper, not a route module: it must not
+    // become an `unregistered_route` violation, and it must not be registrable.
+    const routes = [
+      makeRouteFile("apps/web/src/app/api/v1/internal/cron/_lib/run-cron-route.ts"),
       makeRouteFile("apps/web/src/app/api/v1/fixtures/widgets/route.ts"),
     ];
 

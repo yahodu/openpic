@@ -1,7 +1,7 @@
 # ADR-1005 — OP-142: contract conformance, OpenAPI generation and the security regression suite
 
 - **Status:** Accepted (RED pin) · **Date:** 2026-12-02
-- **Card:** RED `t_c150da56` (openpic-webapp-testcase-writer); the GREEN it unblocks is `t_66feed4c` · **Branch:** `wt/t_c150da56` · **Worktree:** `/root/openpic/openpic-webapp/.worktrees/t_c150da56`
+- **Card:** RED `t_c150da56` (openpic-webapp-testcase-writer); the GREEN it unblocks is `t_66feed4c` · **Branch:** `OP-142-task-contract-conformance-suite` · **Worktree:** `/root/openpic/openpic-webapp/.worktrees/t_c150da56`
 - **Lane:** board-wide / process (quality gates) · **Consumes:** `1005` — a **pool draw**, because the `0300`–`0319` block is exhausted ([ADR-0300](ADR-0300-adr-number-range-allocation-policy.md) §11 item 18) and `1004` is [ADR-1004](ADR-1004-op141-whatsapp-probe-and-push-token-stubs.md)'s. The four `Next free` cells that read `1005` advance to `1006`; no cell is lowered and no range is re-cut
 - **Spec sources:** `docs/API Contract.md` §0.3 (credential surfaces), §0.6 (error envelope), §0.9 (idempotency), §0.11 (rate classes), §0.12 (response headers), §0.15 (never-return policy), §1–§10 (the route surface), §10.2 (cron jobs); `apps/web/src/server/http/respond.ts` (`SECURITY_HEADERS`); `packages/contracts/src/security/neverReturn.ts` (`findForbiddenFields`); `packages/contracts/src/errors.ts` (`apiErrorSchema`); `apps/web/vercel.json` (`crons`)
 - **Consumers:** `apps/web/src/test/unit/route-registry-completeness.test.ts`, `apps/web/src/test/unit/openapi-document.test.ts`, `apps/web/src/test/unit/contract-response-guard.test.ts`, `apps/web/src/test/unit/eslint/process-env-boundary.test.ts`, `apps/web/src/test/integration/route-registry-conformance.test.ts`, `apps/web/src/test/integration/cron-registry-conformance.test.ts`, `apps/web/src/test/helpers/secret-patterns.ts`, `apps/web/e2e/log-hygiene.ts`, `apps/web/e2e/contract-journey.ts`, `apps/web/e2e/contract-organizer-journey.spec.ts`, `apps/web/e2e/contract-attendee-journey.spec.ts`, `apps/web/e2e/contract-log-hygiene.spec.ts`
@@ -48,7 +48,11 @@ violation per drift with a stable `code` (`unregistered_route`,
 `malformed_section`, `unexpected_request_schema`, `duplicate_registration`) and a
 `detail` that **names the route** — a CI failure must say which route and which
 field, not just "registry invalid". Route files outside `/api/v1` are ignored: the
-tenant and auth surfaces belong to other lanes' contracts.
+tenant and auth surfaces belong to other lanes' contracts. A file whose basename
+is not exactly `route.ts` has no template: `routeTemplateFromFile` answers `""`,
+so a `_lib/*-route.ts` helper neither enters the `/api/v1` filter nor becomes an
+`unregistered_route` violation — a suffix match would demand a registry entry for
+two helpers that have no pipeline surface.
 
 **D2 — the OpenAPI document is generated from the registry, and the committed
 file is the drift gate.** `@/server/http/openapi` exports
@@ -114,7 +118,13 @@ pins the property a client depends on (an integral, positive interval).
 dump endpoint.** `GET /api/v1/__test__/logs` answers `200 { entries: LogEntry[] }`
 only when `APP_ENV` is `test`/`e2e` and `404` everywhere else, mirroring the
 existing OTP read-back route (the `__test__` segment is a private folder in Next,
-so the public path is a rewrite onto `test-support/logs`). E3
+so the public path is a rewrite onto `test-support/logs`). The mirror is on
+**reachability**, not on the response shape: the OTP route answers with a bare
+`Response.json` and so carries no §0.12 headers, while the dump goes through the
+response pipeline (`jsonResponse`) like every `/api/v1` handler, which is why
+E3 can and does assert `expectSecured` on it. That difference is deliberate — a
+route that bypassed the pipeline would also bypass the `x-request-id` and the
+`no-store` directive the log dump must have. E3
 (`contract-log-hygiene.spec.ts`) signs in, reads the dump, asserts the response's
 own §0.12 headers, asserts the **entries are non-empty** (an endpoint that always
 answered `[]` would otherwise satisfy "no secret in the logs" without measuring
@@ -127,9 +137,14 @@ exactly the same shapes.
 
 **D7 — one never-return guard, and the §6 lint inventory completed.**
 `@/test/helpers/contract-response` exports `expectContractResponse(response,
-body?)`, which asserts the §0.12 headers (the JSON content type only when the
+body)`, which asserts the §0.12 headers (the JSON content type only when the
 status allows a body), runs `findForbiddenFields(body)` for a success body, and
-requires the `apiErrorSchema` envelope for `status >= 400`. It is a test utility,
+requires the `apiErrorSchema` envelope for `status >= 400`. The body is a
+**required** second argument, because the helper is synchronous and cannot read a
+`Response` body; a call that omitted it could only be satisfied by an
+implementation that guessed, and the same response object would then have to pass
+one case and fail the next. A body-less status (`204`, `304`) is spelled
+`undefined`. It is a test utility,
 so the GREEN writes it; `contract-response-guard.test.ts` pins its discrimination
 over hand-built responses, including the live case (`tokenHash` is in
 `ALWAYS_FORBIDDEN_KEYS`, which is why the push-token endpoints store a hash and
@@ -141,10 +156,14 @@ production source, the config directory and a spec, and asserts the rule reports
 exactly where it should.
 
 **D8 — the registry is read, not restated.** No spec copies the route list: I1
-enumerates `route.ts` files with a recursive read and parses the exported handler
-names from each file, so a route added or a handler exported without its method
-reds without a test edit, and a non-vacuous counter (`≥ 134` files) makes an
-empty enumeration a failure rather than a green.
+enumerates files whose basename is **exactly** `route.ts` with a recursive read
+and parses the exported handler names from each file, so a route added or a
+handler exported without its method reds without a test edit, and a non-vacuous
+counter (`≥ 134` files) makes an empty enumeration a failure rather than a green.
+The enumeration is pinned against a re-derived exact-basename set, because the
+tree also holds two `internal/cron/_lib/*-route.ts` helpers that a suffix match
+would collect — a GREEN could then satisfy the completeness case by registering
+helpers that have no pipeline surface.
 
 ## Evidence
 
@@ -194,6 +213,38 @@ registration per route file" and "has no duplicate path"; and the two cron cases
 that read `vercel.json` alone ("never schedules a path that has no route file",
 "the config file exists") are true of the repository and not of the registry.
 Every other case reds on its own cause at assertion level, not at import.
+
+## Review round 1 — fixes applied to this pin
+
+The reviewer reproduced the whole RED independently (same counts, `tsc` clean
+apart from the three missing modules, `prettier`/`eslint` clean, E1–E3 red only at
+the dump) and found five defects in the pin itself. All five are fixed in this
+round, test-only:
+
+- **U3 could not be satisfied.** With the documented optional second argument,
+  six cases were unsatisfiable: five handed `expectContractResponse` a response
+  only, so line 82 (`{ id }`, must not throw) and line 122 (`{ tokenHash }`, must
+  throw) passed identical arguments, and a synchronous `void` helper cannot read a
+  `Response` body. Measured by the reviewer with a per-contract helper:
+  `6 failed | 5 passed (11)`. The body is now a **required** argument (D7) and
+  every case passes it; a `204` passes `undefined`.
+- **The "missing `cache-control`" fixture still carried it.** `securedResponse`
+  spread `SECURED_HEADERS` first, so an override map cannot delete a key. The
+  fixture now takes an `omit` list and deletes after the merge.
+- **I1 over-collected two helpers.** The enumeration matched the `route.ts`
+  suffix, which also returns `internal/cron/_lib/run-cron-route.ts` and
+  `run-billing-cron-route.ts` (137 matches, 135 route files), and nothing pinned
+  the exclusion — a GREEN could have registered both. U1 now pins
+  `routeTemplateFromFile` answering `""` for a non-`route.ts` basename, the
+  checker ignores such an input, and I1 re-derives the exact-basename set.
+- **I2's last case title claimed a duplicate check it did not make.** Re-titled to
+  what it asserts — one registry entry per scheduled path — and given the
+  non-vacuous `≥ 19` counter.
+- **Branch name.** This record and its ledger row named the dispatcher's
+  `wt/t_c150da56`; the PR head is `OP-142-task-contract-conformance-suite`.
+
+E3's `expectSecured` on a route that mirrors the OTP read-back is deliberate and
+recorded in D6: the precedent is reachability, not response shape.
 
 ## Open items and out of scope
 

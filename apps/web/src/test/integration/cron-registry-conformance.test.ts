@@ -136,12 +136,13 @@ describe("the cron registry against vercel.json", () => {
     expect(malformed).toEqual([]);
   });
 
-  it("schedules a path whose route file exists even when vercel.json lists it twice", () => {
-    // A duplicate in `vercel.json` would double-run a job; the registry is the
-    // deduplicated truth and the equality above would already red. This case
-    // pins that the registry itself has no duplicate path.
+  it("keeps one registry entry per scheduled path, so a duplicate cannot double-run a job", () => {
+    // A duplicate path in `vercel.json` reds the equality case above, and a
+    // duplicate in the registry reds here: the registry is the deduplicated
+    // truth both lists are compared through.
     const paths = CRON_REGISTRY.map((entry) => entry.path);
 
+    expect(paths.length).toBeGreaterThanOrEqual(19);
     expect(paths.length).toBe(new Set(paths).size);
     expect(existsSync(vercelConfigPath)).toBe(true);
   });

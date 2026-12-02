@@ -22,9 +22,14 @@ import { expectContractResponse } from "@/test/helpers/contract-response";
  * ## The contract this file pins (RED and GREEN must not diverge)
  *
  * ```ts
- * expectContractResponse(response: Response, body?: unknown): void
+ * expectContractResponse(response: Response, body: unknown): void
  * ```
  *
+ * - The second argument is **required** and is the body the caller already
+ *   asserts on. A synchronous helper cannot read a `Response` body, so the body
+ *   can only be judged when it is handed in — a call that omits it would pass or
+ *   fail for a reason no assertion names. For a status that forbids a body
+ *   (`204`, `304`) the caller passes `undefined` explicitly.
  * - It throws (a failed `expect`) when the response is missing a §0.12 header,
  *   naming the header in the message.
  * - It throws when `body` carries any `findForbiddenFields(body)` path, naming
@@ -54,6 +59,20 @@ const ERROR_ENVELOPE = {
   },
 } as const;
 
+/** How a case perturbs the default §0.12 header set. */
+interface ResponseOptions {
+  /** Headers to replace or add after the secured set is applied. */
+  readonly override?: Readonly<Record<string, string>>;
+  /**
+   * Header names to remove after the secured set is applied.
+   *
+   * A header cannot be removed by an override value, so the fixture deletes it
+   * explicitly: the "missing `cache-control`" case has to reach the helper with
+   * no `cache-control` at all, not with the `no-store` the secured set supplies.
+   */
+  readonly omit?: readonly string[];
+}
+
 /**
  * Build a response that carries the §0.12 headers, like the pipeline's own
  * `jsonResponse` does.
@@ -61,14 +80,14 @@ const ERROR_ENVELOPE = {
  * @param status - The status to answer with (a body is attached unless the
  *   status forbids one).
  * @param body - The JSON body, when the status allows one.
- * @param overrides - Headers to replace or add after the secured set is applied.
+ * @param options - Headers to replace, add or remove after the secured set is applied.
  */
-function securedResponse(
-  status: number,
-  body?: unknown,
-  overrides: Readonly<Record<string, string>> = {}
-): Response {
-  const headers: Record<string, string> = { ...SECURED_HEADERS, ...overrides };
+function securedResponse(status: number, body?: unknown, options: ResponseOptions = {}): Response {
+  const omitted = new Set(options.omit ?? []);
+  const headers: Record<string, string> = Object.fromEntries(
+    Object.entries(SECURED_HEADERS).filter(([name]) => !omitted.has(name))
+  );
+  Object.assign(headers, options.override);
   const bodyForbidden = status === 204 || status === 304;
   return new Response(bodyForbidden || body === undefined ? null : JSON.stringify(body), {
     status,
@@ -78,84 +97,97 @@ function securedResponse(
 
 describe("expectContractResponse", () => {
   it("accepts a clean 200 whose headers are the §0.12 set", () => {
+    const body = { id: "a".repeat(24) };
+
     expect(() => {
-      expectContractResponse(securedResponse(200, { id: "a".repeat(24) }));
+      expectContractResponse(securedResponse(200, body), body);
     }).not.toThrow();
   });
 
   it("accepts a body-scan omission: headers alone are asserted for a 204", () => {
     expect(() => {
-      expectContractResponse(securedResponse(204));
+      expectContractResponse(securedResponse(204), undefined);
     }).not.toThrow();
   });
 
   it("rejects a response missing the no-store cache directive, naming the header", () => {
-    const headers: Record<string, string> = { ...SECURED_HEADERS };
-    delete headers["cache-control"];
+    const body = { ok: true };
 
     expect(() => {
-      expectContractResponse(securedResponse(200, { ok: true }, headers));
+      expectContractResponse(securedResponse(200, body, { omit: ["cache-control"] }), body);
     }).toThrow(/cache-control/);
   });
 
   it("rejects a response whose referrer policy drifted from the shipped value", () => {
+    const body = { ok: true };
+
     expect(() => {
       expectContractResponse(
-        securedResponse(200, { ok: true }, { "referrer-policy": "strict-origin-when-cross-origin" })
+        securedResponse(200, body, {
+          override: { "referrer-policy": "strict-origin-when-cross-origin" },
+        }),
+        body
       );
     }).toThrow(/referrer-policy/);
   });
 
   it("rejects a JSON body served without the JSON content type", () => {
+    const body = { ok: true };
+
     expect(() => {
       expectContractResponse(
-        securedResponse(200, { ok: true }, { "content-type": "application/json" })
+        securedResponse(200, body, { override: { "content-type": "application/json" } }),
+        body
       );
     }).toThrow(/content-type/);
   });
 
   it("rejects a body carrying a never-return field, naming the field", () => {
+    // `tokenHash` is in `ALWAYS_FORBIDDEN_KEYS`: §0.15 forbids it for every
+    // audience, which is why the push-token endpoints store a hash and still
+    // never return it.
+    const body = { id: "dev-1", tokenHash: "a".repeat(64) };
+
     expect(() => {
-      // `tokenHash` is in `ALWAYS_FORBIDDEN_KEYS`: §0.15 forbids it for every
-      // audience, which is why the push-token endpoints store a hash and still
-      // never return it.
-      expectContractResponse(securedResponse(200, { id: "dev-1", tokenHash: "a".repeat(64) }));
+      expectContractResponse(securedResponse(200, body), body);
     }).toThrow(/tokenHash/);
   });
 
   it("finds a never-return field nested inside a collection page", () => {
+    const body = { data: [{ id: "a".repeat(24) }, { embedding: [0.1, 0.2] }] };
+
     expect(() => {
-      expectContractResponse(
-        securedResponse(200, { data: [{ id: "a".repeat(24) }, { embedding: [0.1, 0.2] }] })
-      );
+      expectContractResponse(securedResponse(200, body), body);
     }).toThrow(/data\.1\.embedding/);
   });
 
   it("accepts a 401 whose body is the §0.6 envelope", () => {
     expect(() => {
-      expectContractResponse(securedResponse(401, ERROR_ENVELOPE));
+      expectContractResponse(securedResponse(401, ERROR_ENVELOPE), ERROR_ENVELOPE);
     }).not.toThrow();
   });
 
   it("rejects a 4xx body that is not the §0.6 error envelope", () => {
+    const body = { message: "bad request" };
+
     expect(() => {
-      expectContractResponse(securedResponse(400, { message: "bad request" }));
+      expectContractResponse(securedResponse(400, body), body);
     }).toThrow(/error envelope/i);
   });
 
   it("rejects an error envelope that omits requestId", () => {
+    const body = { error: { code: "not_found", message: "Not found.", retryable: false } };
+
     expect(() => {
-      expectContractResponse(
-        securedResponse(404, {
-          error: { code: "not_found", message: "Not found.", retryable: false },
-        })
-      );
+      expectContractResponse(securedResponse(404, body), body);
     }).toThrow(/error envelope/i);
   });
 
   it("names the offending field path when a body carries one at the top level", () => {
+    const body = { _id: "65f0000000000000000000aa" };
+
     expect(() => {
-      expectContractResponse(securedResponse(200, { _id: "65f0000000000000000000aa" }));
+      expectContractResponse(securedResponse(200, body), body);
     }).toThrow(/_id/);
   });
 });
