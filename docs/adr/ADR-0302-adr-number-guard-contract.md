@@ -32,7 +32,7 @@ inherits the _why_, not just the _what_.
 ## Decision
 
 The guard is one module per invariant under `apps/web/src/test/helpers/`, behind
-the frozen barrel `adr-numbering.ts` (§10). It enforces **eight mechanical
+the frozen barrel `adr-numbering.ts` (§10). It enforces **nine mechanical
 invariants**, and its boundary is fixed. This table is the list's one home: each
 row names the module that implements the invariant and the spec that pins it.
 
@@ -46,6 +46,7 @@ row names the module that implements the invariant and the spec that pins it.
 | (vi)   | Every markdown link target inside a record resolves (§7)                                | `checkAdrRecordLinks`, `checkRepositoryAdrLinks`                   | `adr-record-links.ts`      | `adr-record-links.test.ts`      |
 | (vii)  | Every `§N item M` citation of an ADR-0300 item names the section that holds that item   | `checkItemSectionCitations`, `checkRepositoryItemSectionCitations` | `adr-item-sections.ts`     | `adr-item-sections.test.ts`     |
 | (viii) | A stated count of the merge-gate conditions equals its `G1…Gk` enumeration (§11)        | `checkGateConditionCounts`, `checkRepositoryGateConditionCounts`   | `adr-gate-conditions.ts`   | `adr-gate-conditions.test.ts`   |
+| (ix)   | Both files state one G2 rule, and §9.1 keeps the run-id read (§13)                      | `checkGateRuleParity`, `checkRepositoryGateRuleParity`             | `adr-gate-rule-parity.ts`  | `adr-gate-rule-parity.test.ts`  |
 
 The sections below follow the order the checks were added, not the numeric order.
 
@@ -435,8 +436,9 @@ table above.
   sit beside their own invariants; it holds no filesystem access and no invariant
   logic, so it never imports an invariant module.
 - `adr-lane-ranges.ts` (iii), `adr-source-references.ts` (iv), `adr-consumers.ts`
-  (v), `adr-record-links.ts` (vi), `adr-item-sections.ts` (vii) and
-  `adr-gate-conditions.ts` (viii) each own exactly one invariant.
+  (v), `adr-record-links.ts` (vi), `adr-item-sections.ts` (vii),
+  `adr-gate-conditions.ts` (viii) and `adr-gate-rule-parity.ts` (ix) each own
+  exactly one invariant.
 - The guard family's two `fs` call sites (`readDirectoryEntries`,
   `readTextFile`) and the tree walk (`collectSourceFiles`) live in
   `adr-source-references.ts`; the other readers import them, so the security
@@ -735,11 +737,80 @@ count sweep that #908 (`45a0d43d`) and #912 (`03a5fbd5`) had just finished —
 exactly the drift class (viii) reports. The precedent is §10's own:
 `adr-inline-code-spans.ts` and `adr-ledger-shape.ts` also live outside this table
 and are named by role. This section is the clause's decision record, and the
-table's "eight mechanical invariants" stays true.
+clause takes no row of the table.
 
 **Where it runs.** The same `pnpm test:unit` step as the rest of the family, under
 the glob §10 states — never a count. This section mints no ADR number, adds no
 `docs/adr/README.md` row and does not move the `Next free` cell.
+
+### 13. The G2 rule-parity and run-id-read invariant (ix) (2026-12-02, findings F2 and F3 of the review of PRs [#1048](https://github.com/yahodu/openpic-webapp/pull/1048) and [#1049](https://github.com/yahodu/openpic-webapp/pull/1049))
+
+The merge gate's **G2** rule has two homes: ADR-0318 §2 states the seven
+conditions, and `docs/CONVENTIONS.md` §9.1 restates them for the lander. The
+landing that closed the old "no `CANCELLED`" wording — unsatisfiable on any
+edited PR, because `pr_checks.yml` cancels its in-flight run and leaves the
+cancelled run in the rollup — had to touch both files in one commit (PR #1048
+squash `78a50cb1`, PR #1049 squash `20090574`, card `t_8bc0b5cc`), and invariant
+(viii) pins only the **count** of conditions and their `G1…Gk` enumeration, never
+the text of a condition. The two statements could therefore drift apart again
+with the suite green, and a lander who reads the stale copy skips the gate the
+other copy demands.
+
+**The parity rule.** The `- **G2** …` bullet of each document is read whole —
+every continuation line of the bullet, stopping at the next block — and
+normalised: continuation lines joined, every whitespace run collapsed to one
+space, `*` and backticks stripped, and the `- G2` marker removed. The result is
+split into sentences on terminal punctuation, and the two lists are compared
+**position by position**. A differing position is a `rule-drift` quoting the
+record's sentence and naming `docs/CONVENTIONS.md`: the record is the rule's
+home, so a restatement that no longer states the record's sentence is the one to
+repair. §9.1 may carry **more** than the record, but only a **measurement**: a
+sentence appended beyond the record's count is exempt when it cites a pull
+request (`#NNNN`) — the trunk's "Measured on PR #1047: … PR #1032 is the standing
+precedent." — and any other appended sentence is `rule-drift` naming the record,
+because it is rule text the record does not state. The contract is deliberate: a
+future rewording of G2 must touch both files in one commit, and the
+sentence-by-sentence comparison also makes a reordering visible.
+
+**The evidence read.** G2 accepts a `CANCELLED` entry only when a `SUCCESS` run
+of the same workflow exists at the same SHA, and a lander proves it by quoting
+**both** run ids. The read that produces them is one line of §9.1's gate
+transcript — `gh api "repos/…/actions/runs?head_sha=$SHA" …` — and the transcript
+must define `SHA=` **before** it. A transcript without that read, or with the
+read above its definition, is `evidence-read-missing`: without it the clause
+cannot be checked at all. The issue quotes the offending read line, or the
+nearest anchor when the line is gone — the rollup read, then the `SHA=`
+definition, then the transcript's first line, then §9.1's heading.
+
+**The section is read to the next heading outside a fence.** §9.1 ends at the
+next level-1–3 heading that is not inside a fenced block. Both bounds are
+load-bearing: the `# G2: …` shell comment inside §9.1's own transcript is a `#`
+heading to a naive scan and would cut the read away, and a bound on the next
+level-2 heading would let §9.2's fence satisfy a §9.1 whose own transcript is
+gone (pinned by "does not read §9.2's transcript when §9.1 carries none").
+
+**Report.** `{ ok, issues, checked }`; `issues` sort by `file`, then `line`, then
+`code`, then the quoted text, and `checked` by `file`, then `line`, then
+`statement`. `checked` carries one entry per G2 bullet read and one per run-id
+read, so a narrowed sweep — a lost document, a bullet that stops matching, a
+transcript that is not read — shows up as a shorter list instead of as a silent
+green, and `ok === (issues.length === 0)`.
+
+`checkRepositoryGateRuleParity(root)` reads exactly the two documents
+(`GATE_RULE_SOURCES`) and walks no directory; either document missing throws, so
+a wrong root fails loudly instead of reporting a vacuous pass.
+
+**Green on arrival, load-bearing by probe.** The trunk states one rule in both
+files and carries the read, so the spec passes at its head and opens no GREEN
+sibling: `13 passed (13)` at `20090574`. Separating one G2 sentence on a scratch
+copy of the real tree — §9.1 reworded to "quotes the superseding run id in the
+PR." — reds exactly one case, the trunk case, with
+`rule-drift docs/CONVENTIONS.md:188 "A lander that relies on this quotes both run ids in the PR."`
+(`1 failed | 12 passed (13)`); restoring the bytes byte-identically
+(`sha256 2894845c…`, the pre-probe hash) reads `13 passed (13)` again.
+
+This section mints no ADR number, adds no `docs/adr/README.md` row and does not
+move the `Next free` cell.
 
 ## Consequences
 
