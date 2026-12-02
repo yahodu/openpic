@@ -99,11 +99,14 @@ biometric consent → liveness challenge → presign/PUT/submit selfie (`202`) �
 seeded matches → gallery → `gallery:seen` → poll settled → sign-in from the same
 jar → claim (`200`, empty list) → `GET /me/events` lists the event. Every
 `/api/v1` response in both journeys is checked with `expectSecured`, which
-asserts the §0.12 header set and a `req_<ULID>` correlation id, so **§4's "a
-sample of every route group" is a property of the journeys** (ten groups:
-`tenants`, `billing`, `events`, `uploads`, `invitations`, `me`, `p`,
-`attendee`, `test-support`, `webhooks`) rather than a separate suite a lane can
-forget to run. The exact cadence of the attendee poll is **not** re-pinned here:
+asserts the §0.12 header set (each route group's Appendix E `cache-control`
+exception named at the call site) and a `req_<ULID>` correlation id, so **§4's
+"a sample of every route group" is a property of the journeys** (the `tenants`,
+`billing`, `events`, `uploads`, `invitations`, `me`, `p`, `attendee` and
+`webhooks` groups, plus the `test_only` `test-support` fixture, which is the one
+surface excluded because §1 gives it no contract guarantee) rather than a
+separate suite a lane can forget to run. The exact cadence of the attendee poll
+is **not** re-pinned here:
 `liveness-selfie` and `attendee-gallery` own `2000` and `60000`; the journey
 pins the property a client depends on (an integral, positive interval).
 
@@ -159,7 +162,30 @@ RED (stubs removed)
                            '@/server/http/route-registry', '@/server/http/openapi',
                            '@/test/helpers/contract-response'
   whole unit               3 failed | 221 passed (224) files; 3991 passed | 3 skipped
+  adr guards               12 files / 477 passed
 ```
+
+The e2e RED was measured against a real `next build` (standalone server) with
+the four stubs present, `TMPDIR=/root/tmp-mongo npx playwright test -c
+apps/web/playwright.config.ts --project api -g "contract conformance"`:
+
+```text
+E1 organizer journey   1 failed
+E2 attendee journey    1 failed
+E3 log hygiene         1 failed
+  Error: /api/v1/__test__/logs must serve the captured log entries in APP_ENV=e2e
+  Expected: 200   Received: 404
+```
+
+That is the only red in the e2e layer, and it is the right one: both journeys
+walk their **whole** product path — sign-up, phone, workspace, checkout, webhook,
+subscription, event, upload, invite, accept for E1; landing, session, consent,
+liveness, selfie, gallery, `gallery:seen`, poll, claim, `/me/events` for E2 — and
+fail only when they reach the §8 dump endpoint the GREEN has to add. Two header
+findings from that run shaped D5 and are worth recording: the public landing
+legitimately answers `cache-control: private, max-age=30` (a §0.12 Appendix E
+exception), and the `test_only` `test-support` fixture carries no §0.12 headers at
+all, so the gate names the exception per call and excludes the fixture.
 
 The 9 unit and 3 integration passes under the probe are **by construction** and
 named here rather than claimed as red: the no-op guard stub satisfies the five

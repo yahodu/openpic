@@ -76,7 +76,8 @@ test.describe("contract conformance: the attendee journey", () => {
         headers: { "x-forwarded-for": CLIENT_IP },
       });
       expect(landing.status(), "GET /p/events/{slug}").toBe(200);
-      expectSecured(landing, "GET /p/events/{slug}");
+      // §0.12's Appendix E exception: the public landing is cacheable for 30 s.
+      expectSecured(landing, "GET /p/events/{slug}", { cacheControl: "private, max-age=30" });
       const landingBody = (await landing.json()) as {
         readonly consent: { readonly policyVersion?: unknown };
         readonly selfie: { readonly livenessRequired?: unknown };
@@ -174,7 +175,9 @@ test.describe("contract conformance: the attendee journey", () => {
         data: { slug: event.slug, profileId: profile.profileId, count: SEEDED_MATCHES },
       });
       expect(seededResponse.status(), "POST /test-support/attendee-matches").toBe(201);
-      expectSecured(seededResponse, "POST /test-support/attendee-matches");
+      // The `test-support` surface is registered `test_only` (§1): it is the
+      // e2e's stand-in for a worker, not a contract route, so it is the one call
+      // in this journey that carries no §0.12 guarantee.
 
       const gallery = await attendee.get(`/api/v1/p/events/${event.slug}/gallery`);
       expect(gallery.status(), "GET …/gallery").toBe(200);

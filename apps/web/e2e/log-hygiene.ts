@@ -107,6 +107,13 @@ export const CSRF_HEADERS = {
  * The response headers §0.12 fixes for every JSON endpoint, with the value this
  * service sends today.
  *
+ * `cache-control` is **not** in this list: §0.12 makes `no-store` the default and
+ * lists its exceptions in Appendix E, and two shipped route groups are
+ * exceptions (`GET /p/events/{slug}` answers `private, max-age=30`;
+ * `GET /plans` and `GET /addons` answer `public, max-age=300`). Each call names
+ * its expectation through {@link SecuredOptions.cacheControl}, so the default is
+ * asserted by omission and an exception has to be written down.
+ *
  * `referrer-policy` and the `strict-transport-security` value are the shipped
  * ones (`src/server/http/respond.ts`, already pinned by
  * `src/test/integration/http-pipeline.test.ts`); the contract's prose differs on
@@ -114,13 +121,21 @@ export const CSRF_HEADERS = {
  * forced here, because a gate that contradicts another pin cannot be satisfied.
  */
 const SECURITY_HEADER_VALUES: readonly (readonly [string, string])[] = [
-  ["cache-control", "no-store"],
   ["content-security-policy", "default-src 'none'"],
   ["x-content-type-options", "nosniff"],
   ["referrer-policy", "no-referrer"],
   ["strict-transport-security", "max-age=63072000; includeSubDomains"],
   ["content-type", "application/json; charset=utf-8"],
 ];
+
+/** The `cache-control` value §0.12 makes the default for every JSON endpoint. */
+export const DEFAULT_CACHE_CONTROL = "no-store";
+
+/** Per-call header expectations for {@link expectSecured}. */
+export interface SecuredOptions {
+  /** The §0.12 Appendix E exception this route group legitimately sends. */
+  readonly cacheControl?: string;
+}
 
 /** A correlation id: `req_` plus a 26-character Crockford base32 ULID. */
 const REQUEST_ID = /^req_[0-9A-HJKMNP-TV-Z]{26}$/;
@@ -130,12 +145,20 @@ const REQUEST_ID = /^req_[0-9A-HJKMNP-TV-Z]{26}$/;
  *
  * @param response - The response to inspect.
  * @param label - What the call was, so a failure names the step.
+ * @param options - The route group's legitimate `cache-control` exception.
  */
-export function expectSecured(response: APIResponse, label: string): void {
+export function expectSecured(
+  response: APIResponse,
+  label: string,
+  options: SecuredOptions = {}
+): void {
   const headers = response.headers();
 
   for (const [name, value] of SECURITY_HEADER_VALUES) {
     expect(headers[name], `${label}: ${name}`).toBe(value);
   }
+  expect(headers["cache-control"], `${label}: cache-control`).toBe(
+    options.cacheControl ?? DEFAULT_CACHE_CONTROL
+  );
   expect(headers["x-request-id"], `${label}: x-request-id`).toMatch(REQUEST_ID);
 }
