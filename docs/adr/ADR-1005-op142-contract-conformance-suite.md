@@ -246,6 +246,69 @@ round, test-only:
 E3's `expectSecured` on a route that mirrors the OTP read-back is deliberate and
 recorded in D6: the precedent is reachability, not response shape.
 
+## GREEN implementation (t_66feed4c)
+
+The GREEN implements D1–D8 with these files:
+
+- `apps/web/src/server/http/route-registry.ts` — the vocabularies, the types,
+  `routeTemplateFromFile`, `checkRouteRegistry` and `ROUTE_REGISTRY` (135
+  registrations, one per `route.ts`, data table plus a one-line `entry()`
+  helper).
+- `apps/web/src/server/http/openapi.ts` and the committed `docs/openapi.json` —
+  the document generated from the registry; `ApiError` comes from
+  `z.toJSONSchema(apiErrorSchema)` (zod 4's own generator, so no new
+  dependency), with the root `$schema` marker dropped.
+- `apps/web/src/server/jobs/cron-registry.ts` — the 19 `vercel.json` pairs.
+- `apps/web/src/test/helpers/contract-response.ts` — `expectContractResponse`.
+- `apps/web/src/server/logging/process-capture.ts`,
+  `apps/web/src/app/api/v1/test-support/logs/route.ts` and the rewrite in
+  `next.config.ts` — the §8 dump; `createLoggerFromEnv` attaches the capture only
+  when `isTestSurfaceEnabled(config.app.env)` (the predicate moved to
+  `config/env.ts`, which `auth/test-route.ts` now delegates to, so `logging`
+  keeps importing the config layer and the façade stays the only logging module
+  a non-logging source may import).
+
+Registry decisions the tests do not pin, recorded so they are not silent:
+
+- **One entry per route module, one `rateClass` per entry.** A module that
+  serves `GET` and `POST` (e.g. `/me/push-tokens`) declares the class of the
+  write stage; the type has one field, so the read/write split of §0.11 is
+  coarsened rather than modelled.
+- **`/api/v1/me/data-requests` records `write.normal`.** The route's own limiter
+  keys `compliance.dsr`, which is §8.1's 5/day principal allowance and **not** a
+  §0.11 table row; `RATE_CLASSES` is pinned to exactly that table (plus `none`),
+  so the registry records the documented class for a POST and the stricter
+  limiter stays the route's.
+- **Sections are the route module's own first citation** that resolves to a
+  `## N.N` heading. Nine modules needed a different section because their first
+  citation was a level-3 heading, an absent one, or another surface: `health`/`health/ready` → §0.2 (operational probes, no contract
+  section), `internal/worker/*` and `internal/media/derivative-complete` → §10.3,
+  `internal/domain-events` → §7.7, `uploads/config` → §5.1,
+  `p/events/{slug}/selfies` → §6.3, event members → §4.3.
+- **`response` and `body` are `z.unknown()` placeholders.** The success body is
+  typed where it is produced (`defineRoute.response`); the registry proves the
+  field exists and the document publishes the shared error surface (D2). Per-route
+  JSON schemas are a follow-up.
+- **A duplicate is reported only between otherwise-complete registrations.** The
+  U1 missing-field fixture declares two incomplete entries for one route and
+  expects exactly the two `missing_field` violations, so an incomplete entry reds
+  on its own cause and does not also red as a duplicate.
+
+Evidence measured in the GREEN worktree (`t_c150da56`, branch
+`OP-142-task-contract-conformance-suite`):
+
+```text
+unit               224 files / 4033 passed, 3 skipped
+focused integration  2 files / 12 passed
+tsc -p (root, contracts, apps/web)  exit 0
+eslint (changed files)              0 errors (4 security warnings)
+prettier --check                    clean
+e2e --project api -g "contract conformance"
+  E1 organizer journey              passed
+  E2 attendee journey               passed
+  E3 log hygiene                    passed
+```
+
 ## Open items and out of scope
 
 - **Per-file adoption of the guard is not swept.** §3's ideal — "every

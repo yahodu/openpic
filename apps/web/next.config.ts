@@ -37,6 +37,10 @@ const nextConfig: NextConfig = {
         source: "/api/v1/__test__/otp",
         destination: "/api/v1/test-support/otp",
       },
+      {
+        source: "/api/v1/__test__/logs",
+        destination: "/api/v1/test-support/logs",
+      },
     ]);
   },
   // Lint is a dedicated gate (`pnpm lint`, run separately in CI). Running it a

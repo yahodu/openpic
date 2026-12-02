@@ -1,4 +1,4 @@
-import type { AppEnv } from "@/server/config/env";
+import { isTestSurfaceEnabled, type AppEnv } from "@/server/config/env";
 
 /**
  * The guard for the test-only OTP read-back route (OP-85).
@@ -16,9 +16,6 @@ import type { AppEnv } from "@/server/config/env";
  * "not test, not e2e" as untrusted.
  */
 
-/** The environments where the read-back route may answer. */
-const ENABLED_ENVS: ReadonlySet<AppEnv> = new Set<AppEnv>(["test", "e2e"]);
-
 /**
  * Whether the test-only OTP route is reachable in an environment.
  *
@@ -26,5 +23,5 @@ const ENABLED_ENVS: ReadonlySet<AppEnv> = new Set<AppEnv>(["test", "e2e"]);
  * @returns `true` only for `test` and `e2e`.
  */
 export function isTestOtpRouteEnabled(env: AppEnv): boolean {
-  return ENABLED_ENVS.has(env);
+  return isTestSurfaceEnabled(env);
 }
