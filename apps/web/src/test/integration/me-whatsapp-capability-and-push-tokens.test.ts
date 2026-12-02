@@ -55,10 +55,12 @@ import { MONGO_READY_HOOK_TIMEOUT_MS } from "../helpers/db";
  *   no `notificationPreferences` row, no `notificationTypes` row, no other
  *   profile field. The next `resolveChannel` run — the pure function OP-93
  *   landed — then routes a `mobile`-group type to `whatsapp` for that caller,
- *   while the mobile OTP type stays pinned to `sms` (contract §0.13: WhatsApp
- *   must never carry an auth secret). Because the resolver is handed the
- *   **stored** capability, this file also proves the round trip: the probe's
- *   write, read back from Mongo, is what changes the decision.
+ *   while the mobile OTP type stays pinned to `sms` (contract §1.1, the OTP-send
+ *   row: `auth.otp.mobile.requested` is pinned to the `sms` channel, never the
+ *   `mobile` group, so WhatsApp must never carry an auth secret; notification
+ *   design §4.1). Because the resolver is handed the **stored** capability,
+ *   this file also proves the round trip: the probe's write, read back from
+ *   Mongo, is what changes the decision.
  * - **I2 — a push token is a credential, so only its digest is stored.** The
  *   body's `token` reaches the server exactly once; the persisted document
  *   carries `tokenHash` and the response carries `id`, never the token. One row
@@ -616,6 +618,14 @@ describe("I1: the probe writes the capability", () => {
     expect((await probeWhatsAppCapability(probeRequest(caller.user.cookie))).status).toBe(200);
 
     const after = await requireProfile(caller.user.userId);
+    // The provisioning hook seeds the capability object with `pushTokens: []`
+    // as well as the two probe fields, so the exact key set is measurable: any
+    // other key the probe wrote, or any key it dropped, shows up here.
+    expect(Object.keys(after.contactCapabilities ?? {}).sort()).toEqual([
+      "pushTokens",
+      "whatsappCapable",
+      "whatsappCheckedAt",
+    ]);
     expect(after.displayName).toBe(before.displayName);
     expect(after.platformRole).toBe(before.platformRole);
     expect(after.accountCompletedAt?.toISOString()).toBe(before.accountCompletedAt?.toISOString());
