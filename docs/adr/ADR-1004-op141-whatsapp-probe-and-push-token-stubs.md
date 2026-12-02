@@ -4,7 +4,7 @@
 - **Card:** RED `t_90739c55` (openpic-webapp-testcase-writer), the test half of OP-141; the GREEN is the pre-created child `t_c320a21b` (openpic-webapp-backend-coder) · **Branch:** `OP-141-feature-whatsapp-probe-push-tokens-red` · **Worktree:** `/root/openpic/openpic-webapp/.worktrees/t_90739c55`
 - **Lane:** OP-141 identity / phased channels (no reserved row) · **Consumes:** `1004` — a **pool draw**, because the OP-141 lane holds no reserved block and the `0300`–`0319` board-wide block is exhausted ([ADR-0300](ADR-0300-adr-number-range-allocation-policy.md) §11 item 18, §11 item 19). The four `Next free` cells that read `1004` advance to `1005`; no cell is lowered and no range is re-cut
 - **Spec sources:** `docs/API Contract.md` §1.1 (`POST /api/v1/me/whatsapp-capability:probe`), §1.2 (`GET|POST|DELETE /api/v1/me/push-tokens`), §0.13 (the WhatsApp/OTP boundary), Appendix G rows `G7`/`G8` (the phase gates); `docs/Notification and Database Design.md` §1.1 (the `mobile` group), §13.2 (`userProfiles.contactCapabilities`), §27 (bearer tokens hashed at rest)
-- **Consumers:** `apps/web/src/server/config/feature-flags.test.ts` (new), `apps/web/src/server/me/push-tokens.test.ts` (new), `apps/web/src/test/integration/me-whatsapp-capability-and-push-tokens.test.ts` (new)
+- **Consumers:** `apps/web/src/server/config/feature-flags.test.ts` (new), `apps/web/src/server/me/push-tokens.test.ts` (new), `apps/web/src/test/integration/me-whatsapp-capability-and-push-tokens.test.ts` (new), and the GREEN's own modules: `apps/web/src/server/config/feature-flags.ts`, `apps/web/src/server/me/push-tokens.ts`, `apps/web/src/server/notifications/whatsapp-capability-probe.ts`, `apps/web/src/app/api/v1/me/whatsapp-capability:probe/route.ts`, `apps/web/src/app/api/v1/me/push-tokens/route.ts`, `apps/web/src/app/api/v1/me/push-tokens/[tokenId]/route.ts`, `apps/web/src/app/api/v1/me/push-tokens/_lib/push-tokens.ts`
 - **Relates to:** [ADR-0085](ADR-0085-op93-channel-resolution-and-template-renderer-red.md) (the pure resolver whose `contactCapabilities.whatsappCapable` read this lane flips), [ADR-0300](ADR-0300-adr-number-range-allocation-policy.md) (the pool draw), [ADR-0302](ADR-0302-adr-number-guard-contract.md) (the guard family this record satisfies), [ADR-0319](ADR-0319-every-adr-record-carries-a-ledger-row.md) (this record's own ledger row), [ADR-0942](ADR-0942-op140-notification-action-endpoint-red.md) (the RED-record shape this file follows)
 
 ## Context
@@ -202,3 +202,21 @@ and the four cells advance to **`1005`**. Hot spot: the ledger in this directory
 record's row and the four cells) — merge as a union keeping the highest value in every
 cell. The number is re-checked against every open PR head immediately before the merge
 (§9.1 G7).
+
+## GREEN implementation choices
+
+The GREEN (`t_c320a21b`) resolves the two points D6 and D7 left to the
+implementation; neither changes a decision above.
+
+- **`id` is the `deviceId`** (D6's device-derived option). It is stable across
+  reads, distinct per device, works for `DELETE`, and carries nothing secret, so
+  no stored field beyond §13.2 is added and no digest is exposed to the client.
+- **The flag gate runs before auth** (D7). Each gated route's `auth` stage asks
+  `featureEnabled` first and throws `404 not_found` without resolving a
+  principal, so a caller with no session sees the same answer as a caller with
+  one. The specs' `401` arms carry the flag on, so they still measure the guard.
+- The probe writes the two capability keys in one `$set` on the caller's
+  `userProfiles` row. The three push-token handlers share one route-private
+  `_lib` read/projection/write, so the list, the upsert and the delete read the
+  stored array identically. The operator-facing variables are documented in
+  `docs/Configuration.md` and `.env.example`.
