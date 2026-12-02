@@ -1,6 +1,7 @@
-import { getConfig, type AppConfig } from "../config/env";
+import { getConfig, isTestSurfaceEnabled, type AppConfig } from "../config/env";
 import { REQUEST_ID_HEADER, getRequestContext, newRequestId } from "../runtime/request-context";
 import { redactEntry } from "./redaction";
+import { processLogCapture } from "./process-capture";
 import { serializeError } from "./serialize-error";
 import { betterStackTransport } from "./transports/better-stack";
 import { compositeTransport } from "./transports/composite";
@@ -36,6 +37,7 @@ export type {
 } from "./types";
 export { compositeTransport } from "./transports/composite";
 export { memoryTransport } from "./transports/memory";
+export { processLogCapture } from "./process-capture";
 export { stdoutJsonTransport } from "./transports/stdout-json";
 
 /**
@@ -166,6 +168,13 @@ function resolveTransport(name: string, config: AppConfig): LogTransport {
 export function createLoggerFromEnv(): Logger {
   const config = getConfig();
   const transports = config.logging.transports.map((name) => resolveTransport(name, config));
+
+  // The test-only log dump reads this sink (OP-142 §8): only the `test`/`e2e`
+  // process keeps a second copy of its own stream, so a deployed process never
+  // holds one.
+  if (isTestSurfaceEnabled(config.app.env)) {
+    transports.push(processLogCapture);
+  }
 
   return createLogger({
     level: config.logging.level,

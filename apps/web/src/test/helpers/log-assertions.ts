@@ -2,6 +2,8 @@ import { expect } from "vitest";
 
 import type { LogEntry, MemoryTransport } from "../../server/logging";
 
+import { SECRET_VALUE_PATTERNS } from "./secret-patterns";
+
 /**
  * Shared log-hygiene helpers.
  *
@@ -9,29 +11,25 @@ import type { LogEntry, MemoryTransport } from "../../server/logging";
  * (CONVENTIONS §5.3) and is meant to be reused by every later story that emits
  * logs (auth, payments, webhooks, media): capture with a `memoryTransport()`
  * and assert the captured entries carry nothing sensitive.
+ *
+ * The patterns live in `./secret-patterns.ts` so the Playwright hygiene helper
+ * (`apps/web/e2e/log-hygiene.ts`) scans for exactly the same shapes — that
+ * module cannot import this one, because this one imports the vitest runner.
  */
-
-/** Sensitive value shapes that must never survive redaction. */
-const SENSITIVE_VALUE_PATTERNS: readonly { readonly name: string; readonly pattern: RegExp }[] = [
-  { name: "Bearer token", pattern: /Bearer\s+[A-Za-z0-9._~+/=-]{8,}/ },
-  { name: "opat_ token", pattern: /opat_[A-Za-z0-9_-]{6,}/ },
-  { name: "email address", pattern: /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/ },
-  { name: "E.164 phone number", pattern: /\+[1-9]\d{7,14}\b/ },
-];
 
 /**
  * Assert that no captured entry contains a secret-shaped value.
  *
- * The whole entry graph is serialized and scanned, so a leak anywhere —
- * message, nested object or array — fails the calling test and names the exact
- * offending value in the assertion message.
+ * The whole entry graph is serialized and scanned, so a leak anywhere — message,
+ * nested object or array — fails the calling test and names the exact offending
+ * value in the assertion message.
  *
  * @param transport - The memory transport whose captured entries are checked.
  */
 export function expectNoSecretsInLogs(transport: MemoryTransport): void {
   const serialized = JSON.stringify(transport.entries);
 
-  for (const { name, pattern } of SENSITIVE_VALUE_PATTERNS) {
+  for (const { name, pattern } of SECRET_VALUE_PATTERNS) {
     const match = pattern.exec(serialized);
     expect(match?.[0], `${name} leaked into logs`).toBeUndefined();
   }

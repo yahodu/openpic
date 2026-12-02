@@ -403,6 +403,24 @@ const configSchema = rawSchema
  *
  * @returns The app env name, never throwing.
  */
+/** The environments where a `__test__`-prefixed surface may answer (`test`, `e2e`). */
+const TEST_SURFACE_ENVS: ReadonlySet<AppEnv> = new Set<AppEnv>(["test", "e2e"]);
+
+/**
+ * Whether a test-only surface (`__test__` read-backs, the e2e log capture) is
+ * reachable in an environment (OP-85, OP-142 §8).
+ *
+ * `development` is deliberately excluded: a developer's local server is often
+ * reachable from a shared network or a CI tunnel, so "not test, not e2e" is
+ * treated as untrusted.
+ *
+ * @param env - The validated deploy environment.
+ * @returns `true` only for `test` and `e2e`.
+ */
+export function isTestSurfaceEnabled(env: AppEnv): boolean {
+  return TEST_SURFACE_ENVS.has(env);
+}
+
 export function getAppEnv(): AppEnv {
   const raw = process.env.APP_ENV;
   return raw !== undefined && (APP_ENVS as readonly string[]).includes(raw)
