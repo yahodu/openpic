@@ -1,3 +1,9 @@
+## [1.93.0](https://github.com/yahodu/openpic-webapp/compare/v1.92.0...v1.93.0) (2026-12-02)
+
+### Features
+
+- **worker-report:** OP-157 record a selfie item's durationMs in processing.durationMs ([#1047](https://github.com/yahodu/openpic-webapp/issues/1047)) ([4d77827](https://github.com/yahodu/openpic-webapp/commit/4d77827cd4cc1b29b3178390b4bd1e39ac5a265d))
+
 ## [1.92.0](https://github.com/yahodu/openpic-webapp/compare/v1.91.2...v1.92.0) (2026-12-01)
 
 ### Features
