@@ -1,3 +1,9 @@
+## [1.95.0](https://github.com/yahodu/openpic-webapp/compare/v1.94.0...v1.95.0) (2026-12-02)
+
+### Features
+
+- **conformance:** OP-142 generate the route registry, OpenAPI document and e2e log dump ([#1053](https://github.com/yahodu/openpic-webapp/issues/1053)) ([968db3b](https://github.com/yahodu/openpic-webapp/commit/968db3b685533baf425c2f4c2aaad1f5fa87b545))
+
 ## [1.94.0](https://github.com/yahodu/openpic-webapp/compare/v1.93.0...v1.94.0) (2026-12-02)
 
 ### Features
