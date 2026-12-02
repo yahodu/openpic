@@ -78,6 +78,7 @@ const selfieItemSchema = z.object({
   liveness: z.object({ passed: z.boolean(), score: z.number() }).optional(),
   matchesCreated: z.number().int().nonnegative().optional(),
   matchRunStartedAt: z.iso.datetime().optional(),
+  durationMs: z.number().int().nonnegative().optional(),
   error: reportErrorSchema.optional(),
 });
 
@@ -229,6 +230,7 @@ export const POST = defineRoute<
             {
               $set: {
                 ...processing,
+                "processing.durationMs": item.durationMs ?? null,
                 ...(item.quality === undefined
                   ? {}
                   : {
