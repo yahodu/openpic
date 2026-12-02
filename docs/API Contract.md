@@ -3456,6 +3456,7 @@ Auth `internal` · Optional — for workers that prefer not to write `processing
 
 ```json
 {
+  "workerId": "w-3f2a",
   "items": [
     {
       "kind": "event_image",
@@ -3487,7 +3488,7 @@ Auth `internal` · Optional — for workers that prefer not to write `processing
 }
 ```
 
-`outcome` ∈ `done` | `failed` | `skipped`. `retryable: false` jumps straight to `failed` regardless of remaining `attempts`.
+`outcome` ∈ `done` | `failed` | `skipped`. `retryable: false` jumps straight to `failed` regardless of remaining `attempts`. The body's `workerId` is the reporter's id and is required: the route matches it against every item row's lease, and an item whose row names a different `workerId` is counted in `leaseLost` and applies nothing.
 
 `200` → `{ "applied": 3, "leaseLost": 0, "rejected": [] }`
 
@@ -3514,17 +3515,19 @@ Writes `mediaAssets.derivatives.thumbnail` and advances `status` to `derivatives
 
 ### 10.3.3 Error taxonomy the worker must use
 
-| `error.code`           | `retryable` | Terminal meaning                                                                                     |
-| ---------------------- | ----------- | ---------------------------------------------------------------------------------------------------- |
-| `download_failed`      | `true`      | Transient storage error                                                                              |
-| `corrupt_image`        | `false`     | Unreadable bytes → `pipeline.image.failed`                                                           |
-| `unsupported_format`   | `false`     | Should have been caught at upload; log as a validation gap                                           |
-| `no_faces_detected`    | `false`     | **`outcome: "done"` with `faceCount: 0`, not `failed`.** Zero faces is a valid result, not an error. |
-| `model_load_failed`    | `true`      | Infrastructure → `admin.provider.failing`                                                            |
-| `inference_timeout`    | `true`      |                                                                                                      |
-| `oom`                  | `true`      | Retry on a different worker                                                                          |
-| `vector_search_failed` | `true`      | Atlas index unavailable                                                                              |
-| `lease_lost`           | —           | Abandon silently; do not report, do not write results                                                |
+| `error.code`           | `retryable` | Terminal meaning                                                                                                |
+| ---------------------- | ----------- | --------------------------------------------------------------------------------------------------------------- |
+| `download_failed`      | `true`      | Transient storage error                                                                                         |
+| `corrupt_image`        | `false`     | Unreadable bytes → `pipeline.image.failed`                                                                      |
+| `unsupported_format`   | `false`     | Should have been caught at upload; log as a validation gap                                                      |
+| `no_faces_detected`    | `false`     | **`outcome: "done"` with `faceCount: 0`, not `failed`.** Zero faces is a valid result, not an error.            |
+| `model_load_failed`    | `true`      | Infrastructure → `admin.provider.failing`                                                                       |
+| `inference_timeout`    | `true`      |                                                                                                                 |
+| `oom`                  | `true`      | Retry on a different worker                                                                                     |
+| `vector_search_failed` | `true`      | Atlas index unavailable                                                                                         |
+| `liveness_failed`      | `false`     | Terminal even if the engine says retryable — a liveness verdict is a property of the photograph, not of the run |
+| `internal_error`       | `true`      | Unclassified failure; retried until `maxAttempts`, then terminal `failed`                                       |
+| `lease_lost`           | —           | Abandon silently; do not report, do not write results                                                           |
 
 ---
 
