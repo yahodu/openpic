@@ -136,6 +136,18 @@ deployment's own physical resource.
 | `NOVU_WEBHOOK_SECRET`           | Svix signing secret for `POST /api/v1/webhooks/novu`. Blank refuses every receipt (fail-closed), so set it wherever message receipts are enabled. |
 | `MESSAGE_TRANSPORT_TIMEOUT_MS`  | Message transport request timeout. Defaults to `10000`.                                                                                           |
 
+### Phase flags
+
+The two phased-stub surfaces are gated per request by a flag read outside the
+validated schema (ADR-1004 D1), so a deployment can turn one on — or roll it
+back — without a restart. A flag is on only when its variable is exactly
+`true`; every other value answers `404` on the surface, so a typo fails closed.
+
+| Variable           | Default | Enables                                                                                    |
+| ------------------ | ------- | ------------------------------------------------------------------------------------------ |
+| `FEATURE_WHATSAPP` | off     | `POST /api/v1/me/whatsapp-capability:probe` (phase 2).                                     |
+| `FEATURE_PUSH`     | off     | GET/POST `/api/v1/me/push-tokens` and DELETE `/api/v1/me/push-tokens/{tokenId}` (phase 3). |
+
 ## Renamed in this release
 
 The operator-facing keys now name the capability rather than the vendor that
