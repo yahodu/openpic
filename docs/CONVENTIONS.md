@@ -185,9 +185,13 @@ and paste the output into the PR:
 
 - **G1** `mergeable == "MERGEABLE"` and `mergeStateStatus` ∉ {`DIRTY`, `UNKNOWN`};
   re-poll up to 5 × 3 s when `UNKNOWN`.
-- **G2** every entry in `statusCheckRollup` for the head is `status: COMPLETED`
-  with `conclusion: SUCCESS` — no `FAILURE`, no `PENDING`, no `CANCELLED`, no
-  `SKIPPED` on a gating name.
+- **G2** every gating name of **G3** has a `COMPLETED` / `SUCCESS` verdict at the
+  head SHA, and no gating name has a `FAILURE`, `PENDING` or `SKIPPED` verdict.
+  A `CANCELLED` entry is not a failure when a `SUCCESS` run of the same workflow
+  exists at the same SHA — a superseded run is not missing evidence, because
+  `.github/workflows/pr_checks.yml` cancels its in-flight run when an `edited`
+  event arrives at the same SHA. A lander that relies on this quotes **both** run
+  ids in the PR.
 - **G3** the gating name set is present on the head: `ci`, `audit`, `audit-dev`,
   `secret-scan`, `lint`, `unit_test`, `test_coverage`, `env-changes`,
   `validate-branch-name`, `validate-pr-title`,
@@ -220,6 +224,9 @@ N=<pr>; SHA=$(gh pr view "$N" --json headRefOid -q .headRefOid)
 gh pr view "$N" --json mergeable,mergeStateStatus
 gh pr view "$N" --json statusCheckRollup \
   -q '.statusCheckRollup[] | "\(.name)\t\(.status)\t\(.conclusion)\t\(.completedAt)"'
+# G2: the run ids behind a CANCELLED entry, so a superseded run can be quoted
+gh api "repos/yahodu/openpic-webapp/actions/runs?head_sha=$SHA" \
+  --jq '.workflow_runs[] | "\(.run_number)\t\(.name)\t\(.conclusion)"'
 BASE=$(git merge-base "$SHA" origin/main)
 git log --format='%cI %h %s' "$BASE"..origin/main -- \
   pnpm-lock.yaml pnpm-workspace.yaml package.json .github/workflows/ci.yml

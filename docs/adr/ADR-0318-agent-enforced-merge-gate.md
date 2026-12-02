@@ -1,6 +1,6 @@
 # ADR-0318 — The merge gate is enforced by the merging agent, not by the branch ruleset
 
-- **Status:** Accepted · **Date:** 2026-11-18
+- **Status:** Accepted · **Date:** 2026-11-18 · **Amended:** 2026-12-02 — §Amendment (card `t_8bc0b5cc`): G2 accepts a `CANCELLED` entry superseded by a `SUCCESS` run at the same SHA
 - **Card:** board process (`t_b38fd67e`, Medium; the decision was taken on `t_72d33d02` by Ashish, 2026-11-18T13:49Z) · **Branch:** `OP-135-task-agent-merge-gate` · **Worktree:** `/root/openpic/openpic-webapp/.worktrees/op135-merge-gate-adr`
 - **Lane:** board-wide / process (orchestrator), reserved range `0300`–`0319` · **Consumes:** `0318`
 - **Relates to:** [ADR-0305](ADR-0305-ci-evidence-conflicting-pr-suppression.md) (CI evidence is a `pull_request` run on the head SHA; a missing check is never green — the rule this record finally gives an enforcement point), [ADR-0316](ADR-0316-pr-run-pinned-merge-ref-refresh.md) (a `pull_request` run is pinned to its own merge commit: refresh stale evidence by synchronizing, never by `gh run rerun` — the precondition of G6), [ADR-0301](ADR-0301-ci-audit-dev-vs-prod-scope.md) (the blocking `audit` / non-blocking `audit-dev` split), [ADR-0313](ADR-0313-audit-dev-check-run-non-failing.md) (the always-`success` `audit-dev` check-run), [ADR-0307](ADR-0307-unmerged-pr-blocks-card-completion.md) (a card does not complete on an unmerged deliverable)
@@ -68,7 +68,7 @@ PR. **A failed gate is never merged with `--admin`.**
 ### 2. The seven conditions
 
 - **G1** `mergeable == "MERGEABLE"` and `mergeStateStatus` ∉ {`DIRTY`, `UNKNOWN`}; re-poll up to 5 × 3 s when `UNKNOWN`.
-- **G2** every entry in `statusCheckRollup` for the head is `status: COMPLETED` with `conclusion: SUCCESS` — no `FAILURE`, no `PENDING`, no `CANCELLED`, no `SKIPPED` on a gating name.
+- **G2** every gating name of **G3** has a `COMPLETED` / `SUCCESS` verdict at the head SHA, and no gating name has a `FAILURE`, `PENDING` or `SKIPPED` verdict. A `CANCELLED` entry is not a failure when a `SUCCESS` run of the same workflow exists at the same SHA — a superseded run is not missing evidence, because `.github/workflows/pr_checks.yml` cancels its in-flight run when an `edited` event arrives at the same SHA. A lander that relies on this quotes **both** run ids in the PR.
 - **G3** the gating name set is present on the head: `ci`, `audit`, `audit-dev`, `secret-scan`, `lint`, `unit_test`, `test_coverage`, `env-changes`, `validate-branch-name`, `validate-pr-title`, `Assert CI evidence for the pushed head`.
 - **G4 (audit freshness)** No commit on `origin/main` in `<merge-base>..origin/main` may touch the **audit input surface** — `pnpm-lock.yaml`, `pnpm-workspace.yaml` (carries `audit.ignore`), `package.json`, `.github/workflows/ci.yml` (carries the `audit`/`audit-dev` jobs and thresholds) — with a commit date _later_ than the head's `audit` check `completedAt`. If one did, the green predates a change in what `audit` means: **STALE**.
 - **G5** `git diff --quiet <merge-base> origin/main -- pnpm-lock.yaml pnpm-workspace.yaml package.json .github/workflows/ci.yml` — if false, the merge would change the audited tree, so the head's evidence cannot cover the merge result.
@@ -197,8 +197,7 @@ The two open PRs at this head, both untouched by this record:
 | `#272` | `CONFLICTING` (`UNKNOWN` on one read) | `DIRTY`            | a draft; a `CONFLICTING` branch fails G1, and the single `UNKNOWN` a list read returned is why G1 re-polls                                    |
 
 `#279` is the reference shape a passing head produces: the eleven names of G3 are
-all present, and G2's stricter reading (every entry, not only the gating names)
-holds at the same time because no advisory check was red. `#272` is why `UNKNOWN`
+all present, and no advisory entry was red either. `#272` is why `UNKNOWN`
 is a re-poll rather than a verdict: the same PR answered `UNKNOWN` on one read
 and `CONFLICTING` / `DIRTY` on the next, so a single answer is not a measurement
 of the merge state — and a gate that read either answer alone would block a good
@@ -207,3 +206,45 @@ merge or wave a bad one through.
 This record's own PR was merged under the gate it defines; the printed output of
 the six conditions as they then stood, for its head SHA, is in that PR's body,
 and the merge metadata on card `t_b38fd67e` repeats the verdict.
+
+## Amendment — a superseded `CANCELLED` entry is not a failure (`t_8bc0b5cc`, 2026-12-02)
+
+Decisions 1–5 are unchanged; only G2's wording changed, and no ADR number, ledger
+row or other record is touched.
+
+**Defect.** G2 required every rollup entry to be `COMPLETED` / `SUCCESS` and named
+`CANCELLED` a failure. `.github/workflows/pr_checks.yml` triggers on
+`opened, edited, synchronize, reopened` and holds
+`concurrency: group: ${{ github.workflow }}-${{ github.ref }}` with
+`cancel-in-progress: true`, so an `edited` event — a retitle, a draft→ready —
+cancels the in-flight run for that ref while the head SHA does not change, and
+its jobs stay in the rollup as `COMPLETED` / `CANCELLED`. On such a PR the old G2
+was unsatisfiable: a lander had to fail a fully green head (G6) or waive the
+literal text in silence, and the second is how a gate rots.
+
+**Measurement — PR #1047, head `efede9b1` (squash `4d77827`, 2026-12-02).** The
+rollup carried 20 entries: 17 `SUCCESS` and 3 `CANCELLED` — `lint`, `unit_test`,
+`test_coverage` — all three from `PR Checks` run **2054**, cancelled at
+10:12:10–11Z. The `edited` event at 10:12:07Z started run **2055 at the same
+SHA**, whose matching jobs are `SUCCESS` at 10:13:03Z / 10:14:34Z / 10:17:01Z.
+Both run numbers come from
+`gh api "repos/yahodu/openpic-webapp/actions/runs?head_sha=efede9b1d8c87ea9abb9d6ac015a0da84eda436d"`.
+
+**Precedent — PR #1032**, merged 2026-12-01T08:19:09Z by `getwithashish`, head
+`3199c1a4`: six `CANCELLED` rollup entries at that SHA, superseded by the
+`SUCCESS` `PR Checks` run 2033 of the same SHA (the cancelled run 2034).
+
+**Rule (G2 as amended).** Every gating name of G3 has a `COMPLETED` / `SUCCESS`
+verdict at the head SHA; no gating name has a `FAILURE`, `PENDING` or `SKIPPED`
+verdict; and a `CANCELLED` entry is not a failure when a `SUCCESS` run of the same
+workflow exists at the same SHA. A lander that relies on the last clause quotes
+**both** run ids — the cancelled run and the successful one — in the PR, so the
+evidence travels with the merge. `docs/CONVENTIONS.md` §9.1 gains the matching
+run-id read, which prints evidence and adds no condition: the gate stays G1–G7.
+
+**Rejected alternative — "tell landers to ignore `CANCELLED`."** Unbounded: it
+makes every cancelled entry invisible, so a run cancelled for a real reason — a
+cancelled workflow whose replacement never started — passes with no evidence at
+all, and a reader of the PR cannot tell a superseded run from a hole. The
+accepted rule bounds the exemption to one shape (a `SUCCESS` run of the same
+workflow at the same SHA) and makes the lander publish the two run ids.
