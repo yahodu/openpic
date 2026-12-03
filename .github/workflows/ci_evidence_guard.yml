@@ -144,7 +144,7 @@ jobs:
             fi
 
             if [ -n "$CI_URL" ] && [ -n "$PR_CHECKS_URL" ]; then
-              echo "CI and PR Checks have runs for $SHA (PR #$PR_NUMBER): CI $CI_URL · PR Checks $PR_CHECKS_URL"
+              echo "CI and PR Checks have runs for $SHA (PR #$PR_NUMBER): CI $CI_URL · PR Checks $PR_CHECKS_URL (check-runs=$CHECK_COUNT, run list=$LIST_COUNT)"
               exit 0
             fi
             sleep 10
