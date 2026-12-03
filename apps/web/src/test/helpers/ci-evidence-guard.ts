@@ -133,6 +133,16 @@ export interface ConflictAssertionReport {
  * The belt-and-braces absence check: when the PR is mergeable, the guard must
  * fail if neither the `CI` nor the `PR Checks` workflow has a run whose
  * `head_sha` equals the pushed SHA.
+ *
+ * **Source half (OP-101 card `t_ecc053c8`).** A run list read by
+ * `GET /repos/{repo}/actions/runs?head_sha=<sha>` lags `pull_request` runs by
+ * minutes: PR #1051's `CI` run `46949394705` already had its check runs
+ * (`ci`, `audit`, `audit-dev`, `secret-scan`) started at 19:15:11Z while that
+ * list still answered `total_count=1` (a CodeQL `dynamic` run) at 19:17:18Z.
+ * So the absence check must *also* read the commit's check runs
+ * (`GET /repos/{repo}/commits/<sha>/check-runs`) and resolve each check run's
+ * workflow through its `details_url` (`…/actions/runs/<id>/job/<job>` → read
+ * the run object by `id`). {@link AbsenceCheckReport.freshSource} pins that.
  */
 export interface AbsenceCheckReport {
   /** `true` when a `run:` body names the `CI` workflow. */
@@ -143,7 +153,36 @@ export interface AbsenceCheckReport {
 
   /** `true` when a `run:` body references the `head_sha` field. */
   headSha: boolean;
+
+  /**
+   * The *fresh* source half: the absence check must not rely on the lagging
+   * `actions/runs?head_sha=` list alone.
+   */
+  freshSource: {
+    /**
+     * `true` when a `run:` body reads the commit's check runs
+     * (`…/commits/<sha>/check-runs`).
+     */
+    checkRunsEndpoint: boolean;
+
+    /**
+     * `true` when a `run:` body reads a run object by id
+     * (`…/actions/runs/<variable>`) — check runs carry **job** names (`ci`,
+     * `lint`), never the workflow name, so the workflow can only be identified
+     * by reading the run itself.
+     */
+    runByIdRead: boolean;
+  };
 }
+
+/**
+ * The diagnostic codes {@link CiEvidenceGuardReport.issues} can carry.
+ *
+ * - `absence-source-missing` — the guard does not read the fresh check-runs
+ *   source (or does not resolve the run object by id), so an empty
+ *   `actions/runs?head_sha=` list index is treated as evidence of absence.
+ */
+export type CiEvidenceGuardIssueCode = "absence-source-missing";
 
 /** The full structural report for one guard-workflow source. */
 export interface CiEvidenceGuardReport {
@@ -164,6 +203,13 @@ export interface CiEvidenceGuardReport {
 
   /** The absence check. */
   absenceCheck: AbsenceCheckReport;
+
+  /**
+   * Diagnostic codes for the invariants this source violates. Empty exactly
+   * when the source carries the fresh absence-check source; today
+   * `absence-source-missing` is the only code.
+   */
+  issues: CiEvidenceGuardIssueCode[];
 
   /**
    * Every `${{ … }}` expression appearing in a `run:` body, whatever its
@@ -306,11 +352,12 @@ function stringListUnderKey(
 }
 
 /**
- * Yield every `run:` body in a line list — the inline value of `run: cmd`, or
- * every deeper-indented line of a `run: |` block scalar. A YAML comment can
- * never look like a `run:` key, so a commented-out step is not a step.
+ * Group every `run:` body in a line list — the inline value of `run: cmd` as a
+ * one-line group, or every deeper-indented line of a `run: |` block scalar. A
+ * YAML comment can never look like a `run:` key, so a commented-out step is not
+ * a step.
  */
-function* runBodies(lines: readonly NumberedLine[]): Generator<NumberedLine> {
+function* runBodyGroups(lines: readonly NumberedLine[]): Generator<NumberedLine[]> {
   for (let index = 0; index < lines.length; index += 1) {
     const current = lines[index];
     if (current === undefined) {
@@ -326,10 +373,11 @@ function* runBodies(lines: readonly NumberedLine[]): Generator<NumberedLine> {
     const inlineValue = (match[2] ?? "").trim();
 
     if (inlineValue !== "" && !BLOCK_SCALAR_INDICATOR.test(inlineValue)) {
-      yield { line: current.line, text: inlineValue };
+      yield [{ line: current.line, text: inlineValue }];
       continue;
     }
 
+    const group: NumberedLine[] = [];
     let bodyIndex = index + 1;
     while (bodyIndex < lines.length) {
       const bodyLine = lines[bodyIndex];
@@ -339,11 +387,51 @@ function* runBodies(lines: readonly NumberedLine[]): Generator<NumberedLine> {
       if (bodyLine.text.trim() !== "" && leadingSpaces(bodyLine.text) <= runIndent) {
         break;
       }
-      yield bodyLine;
+      group.push(bodyLine);
       bodyIndex += 1;
     }
     index = bodyIndex - 1;
+    if (group.length > 0) {
+      yield group;
+    }
   }
+}
+
+/** Every `run:` body line in a line list, flattened (body boundaries dropped). */
+function* runBodies(lines: readonly NumberedLine[]): Generator<NumberedLine> {
+  for (const group of runBodyGroups(lines)) {
+    for (const bodyLine of group) {
+      yield bodyLine;
+    }
+  }
+}
+
+/** Remove the block scalar's common indentation from one body group. */
+function dedentBody(group: readonly NumberedLine[]): string {
+  const indents = group
+    .filter((bodyLine) => bodyLine.text.trim() !== "")
+    .map((bodyLine) => leadingSpaces(bodyLine.text));
+  const indent = indents.length === 0 ? 0 : Math.min(...indents);
+  return group.map((bodyLine) => bodyLine.text.slice(indent)).join("\n");
+}
+
+/**
+ * Extract the executable shell of every `run:` body in a workflow source, with
+ * the block scalar's common indentation removed.
+ *
+ * The OP-101 spec executes the **real** guard script through this function
+ * rather than a copy of it, so a fixture cannot drift from the shipped shell:
+ * write `extractRunBodies(source)[0]` to a file and run it with `bash`.
+ *
+ * @param source - The raw workflow YAML.
+ * @returns One shell script per `run:` body, in file order; `[]` when there is none.
+ * @example
+ * ```ts
+ * extractRunBodies(source)[0]?.startsWith("set -euo pipefail"); // true for the guard
+ * ```
+ */
+export function extractRunBodies(source: string): string[] {
+  return [...runBodyGroups(toNumberedLines(source))].map(dedentBody);
 }
 
 /** The `on:` trigger half of the report. */
@@ -459,7 +547,16 @@ export function inspectCiEvidenceGuard(file: string, source: string): CiEvidence
     ciWorkflow: /\bCI\b/.test(runText),
     prChecksWorkflow: runText.includes("PR Checks"),
     headSha: runText.includes("head_sha"),
+    freshSource: {
+      checkRunsEndpoint: /commits\/[^\s"'`]*\/check-runs/.test(runText),
+      runByIdRead: /actions\/runs\/\$[A-Za-z_{]/.test(runText),
+    },
   };
+
+  const issues: CiEvidenceGuardIssueCode[] = [];
+  if (!absenceCheck.freshSource.checkRunsEndpoint || !absenceCheck.freshSource.runByIdRead) {
+    issues.push("absence-source-missing");
+  }
 
   const runBodyInterpolations: RunBodyInterpolation[] = [];
   for (const body of bodies) {
@@ -488,6 +585,7 @@ export function inspectCiEvidenceGuard(file: string, source: string): CiEvidence
     absenceCheck.ciWorkflow &&
     absenceCheck.prChecksWorkflow &&
     absenceCheck.headSha &&
+    issues.length === 0 &&
     runBodyInterpolations.length === 0 &&
     untrustedInterpolations.length === 0;
 
@@ -498,6 +596,7 @@ export function inspectCiEvidenceGuard(file: string, source: string): CiEvidence
     checkoutUses,
     conflictAssertion,
     absenceCheck,
+    issues,
     runBodyInterpolations,
     untrustedInterpolations,
   };
