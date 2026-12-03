@@ -364,9 +364,11 @@ describe("I1: the cross-tenant list (§9.2)", () => {
     expect(payload.data.map((row) => row.id)).toEqual([pro.toHexString()]);
   });
 
-  it("I1: searches the name case-insensitively anywhere in the text", async () => {
+  it("I1: searches the tenant name case-insensitively anywhere in the text", async () => {
     const admin = await signInPlatformAdmin(app, "op144-search-name");
-    const match = await seedTenant({ name: "The Star Photography", slug: "star-photography" });
+    // The slug deliberately does **not** contain the term, so a slug-only
+    // search fails this arm; `q` must read `name` (§D3).
+    const match = await seedTenant({ name: "The Star Photography", slug: "studio-of-record" });
     await seedTenant({ name: "Globex Events", slug: "globex-events" });
 
     const response = await listTenants(listRequest({ cookie: admin.cookie, query: "q=sTaR" }));
@@ -378,10 +380,11 @@ describe("I1: the cross-tenant list (§9.2)", () => {
 
   it("I1: treats a regex metacharacter in the query as literal text", async () => {
     // The escape is what stops `q=.*` from being a wildcard over every workspace
-    // (and `q=(a+)+$` from being a rejection-service surface).
+    // (and `q=(a+)+$` from being a rejection-service surface). A literal dot is
+    // still a dot: `q=.s` must find the row whose name carries ".S".
     const admin = await signInPlatformAdmin(app, "op144-search-escape");
     await seedTenant({ name: "Acme Studios", slug: "acme-studios" });
-    await seedTenant({ name: "Dot.Star Studio", slug: "dot-star-studio" });
+    const dotStar = await seedTenant({ name: "Dot.Star Studio", slug: "dot-star-studio" });
 
     const wildcard = await listTenants(listRequest({ cookie: admin.cookie, query: "q=.*" }));
     const wildcardPayload = (await wildcard.json()) as TenantListBody;
@@ -391,7 +394,7 @@ describe("I1: the cross-tenant list (§9.2)", () => {
     const literal = await listTenants(listRequest({ cookie: admin.cookie, query: "q=.s" }));
     const literalPayload = (await literal.json()) as TenantListBody;
     expect(literal.status).toBe(200);
-    expect(literalPayload.data.map((row) => row.id)).toEqual([]);
+    expect(literalPayload.data.map((row) => row.id)).toEqual([dotStar.toHexString()]);
 
     const bracket = await listTenants(listRequest({ cookie: admin.cookie, query: "q=%5B" }));
     expect(bracket.status).toBe(200);

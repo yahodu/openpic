@@ -45,7 +45,11 @@ case-insensitive, **global-free** and **unescaped-away** `RegExp` matching the
 trimmed literal term anywhere in the candidate string (contains semantics —
 support searches a fragment of a name or an address, not a prefix). The
 escaping is what stops `q=.*` from being a wildcard over every row and
-`q=(a+)+$` from being a ReDoS surface on an admin's own console.
+`q=(a+)+$` from being a ReDoS surface on an admin's own console. The two list
+routes apply that one regex to disjoint field pairs: tenants `name` + `slug`
+(D3), users `displayName` + the stored `email` (D5). A metacharacter is
+literal, so `q=.s` finds the row whose stored text carries ".S" and `q=.*`
+finds nothing.
 
 **D2 — the tenant status transition validator.** `@/server/admin/tenant-status`
 exports `TENANT_STATUSES`, `TenantStatus`, `isTenantStatus(unknown)` and
@@ -62,8 +66,8 @@ current one — no new Appendix A code is minted.
 page (`{data, page}`) of `{id, slug, name, status, activePlanKey,
 subscriptionStatus, counters}`. `activePlanKey`/`subscriptionStatus` come from
 the tenant's subscription and are `null` when it has none (schema §13.2: null is
-normal). Filters `q` (D1), `status`, `planKey`; a malformed cursor is the shared
-`400 invalid_cursor`.
+normal). Filters `q` (D1) over `name` and `slug`, `status`, `planKey`; a malformed cursor
+is the shared `400 invalid_cursor`.
 
 **D4 — `GET`/`PATCH /api/v1/admin/tenants/{tenantId}`.** The detail is
 `{tenant, subscription, grants, transactions, audit}` — §9.2's "subscription,
@@ -81,7 +85,8 @@ an invitation, so `AuditTargetKind` (and `AdminMutationTarget.kind`) gain
 
 **D5 — `GET /api/v1/admin/users`.** Search page of `{id, displayName, email,
 phone, platformRole, status, banned}`. The **list masks** the contact
-(`maskEmail`, §0.13) and searches the **stored** value server-side; the
+(`maskEmail`, §0.13) and matches `q` (D1) against the **stored** `displayName`
+or `email` server-side, so an address search never matches only its mask; the
 unmasked contact exists only behind the audited detail read (D6). Filters `q`,
 `platformRole`, `status`.
 
@@ -164,6 +169,33 @@ equal [ 200, 409 ]`). The harness boots, signs in and seeds every fixture —
   `'@/app/api/v1/admin/users/route'`. That is the honest RED for a module that
   does not exist.
 - `eslint` on the five files: 0 problems. `prettier --check`: clean.
+
+### Round 2 — review rework of the escape arms
+
+Round 1 asked `q=.s` to return `[]`, which contradicts D1: the escaped
+`/\.s/i` matches a seeded `"Dot.Star …"` row, and on the user side the arm also
+contradicted `q=asha` in the same file (the seeded emails carry no "asha", so
+that arm needs `displayName` search). The arms now assert the **literal match**
+(`q=.s` returns the `Dot.Star` row; `q=.*` stays `[]`), D1/D3/D5 name the
+searched fields (`tenants.name` + `tenants.slug`; `displayName` + stored
+`email`), the tenant name arm's slug no longer contains its term, the U1 identity
+assertion is gone (a memoised builder is legal), I4 asserts the signed session
+value and the label sweep no longer borrows the `I7:` prefix. Re-measured:
+
+- **Satisfiability probe** (throwaway `node` script over the pinned field pairs):
+  `q=.*` → `[]`; `q=.s` → `["Dot.Star Studio"]` / `["Dot.Star Admin"]`;
+  `q=sTaR` → the seeded name; slug-only `q=sTaR` → `[]` on the arm's seeds;
+  `q=asha` → `["Asha Rao"]`; unescaped `.*` → all four tenants; unescaped `.s`
+  → two users where the pin expects one; a prefix-only user search → `[]` for
+  `q=.s`.
+- Near-fix unit stubs (unescaped builder, no terminal rule): `12 failed | 24
+passed (36)` — the escaping arms, the reworked independent-build arm and both
+  `closed → …` refusals.
+- 501 route stubs: `45 failed (45)` integration — every arm, the three reworked
+  ones included, at `expected 501 to be 200|401|…`.
+- Stubs deleted: `tsc` reports exactly the 14 intended `TS2307`; focused suites
+  fail only with `Cannot find package` (2 unit, 3 integration files); full unit
+  `2 failed | 227 passed (229)`.
 
 On PR #1066 the gate agrees: `lint`, `audit`, `audit-dev`, `secret-scan`,
 `env-changes`, both `validate-*`, the CI-evidence guard and CodeQL pass, while

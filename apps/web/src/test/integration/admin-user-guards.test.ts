@@ -384,7 +384,7 @@ describe("the admin namespace is auth-labelled on every route this card adds (§
   ];
 
   it.each(ADMIN_ROUTES)(
-    "I7: %s %s refuses an anonymous caller with 401 authentication_required",
+    "admin-label: %s %s refuses an anonymous caller with 401 authentication_required",
     async (method, template, handler) => {
       const path = template.replace(/:(?:tenantId|userId)/, new ObjectId().toHexString());
       const request = adminRequest(path, {

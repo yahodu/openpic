@@ -448,8 +448,12 @@ describe("I2: the search list masks the contact (§0.13)", () => {
     expect(wildcard.status).toBe(200);
     expect(wildcardPayload.data).toEqual([]);
 
+    // The escaped dot still matches the stored dot: `q=.s` finds the profile
+    // whose displayName carries ".S" (the seeded email carries none).
     const literal = await listUsers(listRequest({ cookie: admin.cookie, query: "q=.s" }));
-    expect(((await literal.json()) as UserListBody).data).toEqual([]);
+    const literalPayload = (await literal.json()) as UserListBody;
+    expect(literal.status).toBe(200);
+    expect(literalPayload.data.map((entry) => entry.id)).toEqual([admin.userId.toHexString()]);
   });
 });
 
@@ -554,6 +558,12 @@ describe("I4: the admin never-return profile (§0.15)", () => {
     const admin = await signInPlatformAdmin(app, "op144-i4-admin");
     const target = await app.signIn(makeIdentity("op144-i4-target"));
     await seedUserDetail({ userId: target.userId, email: target.identity.email });
+    // The signed session value the account replays: a projection that copied
+    // the `session` collection would leak it verbatim.
+    const sessionToken = target.cookie.slice(target.cookie.indexOf("=") + 1);
+    if (sessionToken === "") {
+      throw new Error("expected a session token in the sign-in cookie");
+    }
 
     const detailResponse = await getUser(detailRequest(admin, target.userId));
     const detailPayload: unknown = await detailResponse.json();
@@ -566,6 +576,7 @@ describe("I4: the admin never-return profile (§0.15)", () => {
     expect(detailJson).not.toContain('"embedding"');
     expect(detailJson).not.toContain('"vectors"');
     expect(detailJson).not.toContain('"tokenHash"');
+    expect(detailJson).not.toContain(sessionToken);
 
     const listResponse = await listUsers(listRequest({ cookie: admin.cookie }));
     const listPayload: unknown = await listResponse.json();
@@ -575,5 +586,6 @@ describe("I4: the admin never-return profile (§0.15)", () => {
     const listJson = JSON.stringify(listPayload);
     expect(listJson).not.toContain(PUSH_TOKEN_HASH);
     expect(listJson).not.toContain('"tokenHash"');
+    expect(listJson).not.toContain(sessionToken);
   });
 });

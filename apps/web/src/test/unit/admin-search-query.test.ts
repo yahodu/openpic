@@ -120,12 +120,14 @@ describe("U1: the admin search term is escaped before it becomes a regex (§9.2)
     expect(regex.test("acme")).toBe(true);
   });
 
-  it("U1: escapes the term independently on every call", () => {
+  it("U1: escapes the term in every independent build", () => {
+    // No identity assertion here: a memoised implementation is legal, so long
+    // as every build still carries the escaped term.
     const first = requireRegex("a.c");
     const second = requireRegex("a.c");
 
-    expect(first).not.toBe(second);
     expect(first.test("a.c")).toBe(true);
     expect(second.test("abc")).toBe(false);
+    expect(second.test("a.c")).toBe(true);
   });
 });
