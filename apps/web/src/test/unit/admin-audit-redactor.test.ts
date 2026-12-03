@@ -44,7 +44,14 @@ import { REDACTED_AUDIT_VALUE, redactAuditSnapshot } from "@/server/admin/audit-
 const fakeSecret = (label: string): string =>
   `fixture-${createHash("sha256").update(label).digest("hex").slice(0, 16)}`;
 
-/** A credential-or-contact key and a representative value of that kind. */
+/**
+ * A credential-or-contact key and a representative value of that kind.
+ *
+ * The list pins the **bare** names ADR-1006 §D2 declares (`credential`, `phone`)
+ * as well as their compounds and separator/case variants: a matcher that only
+ * enumerated the compound forms would let a `credentials` / `phone` field land
+ * in `auditLogs` — a §0.15 contact leak this pack must see.
+ */
 const SENSITIVE_KEYS: ReadonlyArray<readonly [string, unknown]> = [
   ["token", fakeSecret("token")],
   ["tokenHash", fakeSecret("tokenHash")],
@@ -55,14 +62,20 @@ const SENSITIVE_KEYS: ReadonlyArray<readonly [string, unknown]> = [
   ["webhookSecret", fakeSecret("webhookSecret")],
   ["password", fakeSecret("password")],
   ["passwordHash", fakeSecret("passwordHash")],
+  ["credential", fakeSecret("credential")],
+  ["credentials", fakeSecret("credentials")],
+  ["credentialId", fakeSecret("credentialId")],
+  ["Credential-Id", fakeSecret("credentialId")],
   ["apiKey", fakeSecret("apiKey")],
   ["authorization", fakeSecret("authorization")],
   ["cookie", fakeSecret("cookie")],
   ["otp", fakeSecret("otp")],
   ["otpCode", fakeSecret("otpCode")],
   ["email", fakeSecret("email")],
+  ["phone", "+919****3210"],
   ["phoneNumber", fakeSecret("phoneNumber")],
   ["phoneE164", "+919****3210"],
+  ["PHONE", "+919****3210"],
   ["contact", fakeSecret("contact")],
   ["faceVector", fakeSecret("faceVector")],
   ["faceEmbedding", fakeSecret("faceEmbedding")],
