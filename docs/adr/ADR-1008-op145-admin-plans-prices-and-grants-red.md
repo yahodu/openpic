@@ -244,8 +244,9 @@ plan_deletion_forbidden` with `details.activeSubscriptionCount` counted over
 - **D7** — The PATCH writes the `admin.plan.modified` in-app rows itself, in the
   mutation's transaction, for the ids the shipped
   `listPlatformAdminUserIds()` port resolves minus the actor. The rows carry
-  `typeKey`, severity, a non-empty `title`/`body` and `tenantId: null` (the feed
-  projection already tolerates a platform-scope row). The unconditional
+  `typeKey`, the catalogue row's own `severity` (a disabled type writes no
+  row), a non-empty `title`/`body` and `tenantId: null` (the feed projection
+  already tolerates a platform-scope row). The unconditional
   `runNotificationFanOut` drain in the spec is a no-op over this shape.
 - **D8** — `ADMIN_PLAN_ERROR_CODES` is appended to the client enum and to
   `AppErrorCode`, with `ADMIN_PLAN_ERROR_TRANSPORT` supplying both `422`s; the

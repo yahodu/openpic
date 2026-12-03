@@ -8,6 +8,7 @@ import { COLLECTIONS } from "@/server/db/collections";
 import { getDb } from "@/server/db/mongo";
 import { ifMatchSatisfied, strongETag } from "@/server/http/etag";
 import { appError } from "@/server/http/errors";
+import { listEnabledNotificationTypes } from "@/server/notifications/notification-types-read";
 import { mongoRecipientRepository } from "@/server/repos/notification-recipients";
 import { platformRepo } from "@/server/repos";
 import { systemClock } from "@/server/runtime/clock";
@@ -76,6 +77,14 @@ async function notifyOtherAdmins(input: {
     return;
   }
 
+  // A disabled routing row is a live routing fact: no type, no notice.
+  const typeRow = (await listEnabledNotificationTypes({ db: input.db })).find(
+    (type) => type.typeKey === PLAN_MODIFIED_TYPE_KEY
+  );
+  if (typeRow === undefined) {
+    return;
+  }
+
   const now = systemClock.now();
   const title = `${input.planName} plan updated`;
   const body =
@@ -90,7 +99,7 @@ async function notifyOtherAdmins(input: {
         tenantId: null,
         eventId: null,
         typeKey: PLAN_MODIFIED_TYPE_KEY,
-        severity: "important",
+        severity: typeRow.severity,
         titleKey: PLAN_MODIFIED_TYPE_KEY,
         title,
         body,
