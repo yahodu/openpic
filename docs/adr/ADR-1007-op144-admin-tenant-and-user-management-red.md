@@ -260,7 +260,9 @@ sweep). No test file edits any production file.
 ## Sign-off (GREEN, card `t_454b7868`)
 
 The pins are satisfied by eight route modules plus the two pure modules; the
-five spec files are byte-identical to the RED head (`fba20fad`).
+five spec files are byte-identical to the RED head (`fba20fad`), apart from the
+one reviewed `String()` interpolation fix in `admin-tenant-status.test.ts`
+(card `t_f3385d56`, `6fd60845`), which changes no assertion.
 
 - **The label is one stage.** `adminAuthStage` is exported from
   `define-admin-mutation` and reused by every read route, so the `admin` label,
