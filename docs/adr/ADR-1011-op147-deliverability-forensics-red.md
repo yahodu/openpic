@@ -17,6 +17,7 @@
   `apps/web/src/test/integration/admin-notification-resend.test.ts`,
   `apps/web/src/test/integration/admin-notification-suppressions.test.ts`,
   `apps/web/src/test/factories/dispatch-row.ts`,
+  `apps/web/src/server/db/indexes.test.ts` (the tenant-scope exception list, §D3a),
   `apps/web/src/server/admin/dispatch-forensics.ts`,
   `apps/web/src/app/api/v1/admin/notification-dispatches/route.ts`,
   `apps/web/src/app/api/v1/admin/notification-dispatches/summary/route.ts`,
@@ -90,11 +91,30 @@ appear as an `IXSCAN`, with no `COLLSCAN` in the **winning** plan, and
 corpus of 2 001). Rejected plans are deliberately not walked: Mongo routinely lists
 a `COLLSCAN` there that it never ran.
 
+**D3a — the two indexes are documented tenant-scope exceptions, and the exception
+list is owned by the TEST.** `dispatches` is a `TENANT_SCOPED_COLLECTIONS` member,
+and `indexes.test.ts` U1 requires every compound index on such a collection to lead
+with `tenantId` unless the name is in `DOCUMENTED_TENANT_SCOPE_EXCEPTIONS`. Neither
+§19.5 shape can lead with `tenantId`: the admin read is **cross-tenant by
+contract** (the support question names a user, and `userId` is a global identity),
+and §19.5 mandates both key orders. A tenant-led alternative therefore cannot serve
+the query the route must answer, and the second explain pin (`totalDocsExamined:
+40` over 2 001 rows) would fail on one. So the RED side of this lane adds both
+names to that list, with the rationale beside them; the GREEN declares the two
+specs in `INDEX_SPECS`. This follows ADR-0781 ("adding a second exception is a
+test-author change"): the lint's literal belongs to the test, so only the test can
+grant an exemption. The underlying tension — §21's P3 "every tenant-scoped
+compound index leads with `tenantId`" versus §19.5's two cross-tenant admin
+indexes — is resolved in favour of §19.5 for these two names and recorded here.
+
 **D4 — the list projects six characters and never the copy.** `contactHashPrefix`
 and no `contactHash`; no `subject`/`body` on any row; `page` from the shared
-`?limit=`/`?cursor=` codec (§0.8); newest-first on `queuedAt`. One case seeds an OTP
-row _with_ a stored body and a code and asserts the six digits appear nowhere in the
-serialized response.
+`?limit=`/`?cursor=` codec (§0.8); newest-first on `queuedAt`. **Two** cases pin the
+copy's absence, because they fail for different reasons: one seeds an OTP row
+(`retainBody: false`) _with_ a stored body and a code, and one seeds a non-OTP row
+that genuinely stores its copy plus a code-shaped string. The first pins rule 6; the
+second pins the projection itself, which a route that only special-cased OTP rows
+would fail.
 
 **D5 — the summary response is `{from, to, groupBy, total, counts, rates,
 buckets}`.** `from`/`to` echo the query; `buckets` are sorted by `key` ascending and
@@ -122,9 +142,49 @@ row (a row merely flagged would not stop the next send), answers the contract's 
 warning sentence for `hard_bounce`, and writes exactly one `auditLogs` row through
 `defineAdminMutation` with `actor.kind: "admin"` and the operator's `reason`.
 
+**D7a — the burst runs at an anchored instant.** Both 20/hour cases freeze `Date`
+(`vi.useFakeTimers({ toFake: ["Date"] })` plus `vi.setSystemTime`) for the whole
+burst and restore the real clock in `afterEach`. The limiter is a fixed window keyed
+on `Date.now()`, so a real clock can roll the window between the 20th and the 21st
+call: a correct limiter would then answer `200` and this pin would red for a reason
+that has nothing to do with the contract. Freezing makes the 21st denial a fact of
+the window, not a race.
+
+**D8 — both mutations name their audit target with a new kind, and neither snapshot
+carries the copy or the digest.** `AdminMutationTarget.kind` is a closed union with
+no dispatch or suppression member, so this RED pins two additions the GREEN must
+make: `notification_dispatch` (the resend's **new** row — the durable fact the call
+created, matching the invitation precedent) and `notification_suppression` (the
+removed row). The rows are pinned in full:
+
+- resend → `admin.notification.resend`, target `{notification_dispatch, <new id>}`,
+  `actor {kind: "admin", id}`, the operator's `reason`, `before: {}` (an append-only
+  call changes no existing document) and an `after` naming only ledger facts
+  (`typeKey`, `channel`, `status`, `originalDispatchId`).
+- delete → `admin.notification_suppression.deleted`, target
+  `{notification_suppression, id}`, the operator's `reason`, a `before` carrying the
+  removed row's own facts (`channel`, `reason`, `scope`) and `after: {}`.
+
+Neither snapshot may carry the rendered `subject`/`body` (an OTP body in
+`auditLogs` would outlive the dispatch's own 180-day TTL and reach a reader §0.15
+protects), and the digest never appears: the shared redactor replaces a
+`contactHash` value. Both cases assert the raw 64-hex digest and the rendered copy
+are absent from the serialized row.
+
+**D9 — every surface also pins the missing second factor, and the summary pins its
+own refusals and its empty window.** The two 2FA arms the §9.1 `admin` label owes
+(`403 admin_2fa_required`, an admin account with `twoFactor: false`) are pinned per
+surface — list, summary, suppression list, suppression delete and resend — because
+OP-144/145/146 each pin theirs and §9.1 allows no exception. The summary route also
+refuses its own inputs (`groupBy` outside `typeKey|channel|skipReason`, a malformed
+`from`) with `422 validation_failed` naming the field, and answers a window with no
+rows with `total: 0`, all-zero `counts`/`rates` and `buckets: []` — an admin who
+sees an empty object cannot tell "no dispatches" from "the query broke".
+
 ## Measured RED
 
-Measured at head `a81061ef` (`origin/main`, release 1.99.0). Stubs at the seven intended paths (one pure module, five route modules) give
+Measured at head `a81061ef` (`origin/main`, release 1.99.0) after review round 1. Stubs
+at the six module paths (one pure module, five route modules) give
 `npx tsc -p apps/web/tsconfig.json --noEmit` **exit 0**, and assertion-level
 failures only:
 
@@ -134,9 +194,15 @@ failures only:
   arithmetic and parsing arm reds at `expected +0 to be 0.1`,
   `expected {} to deeply equal { userId: ObjectId(...), typeKey: 'collab.invite.sent' }`
   or `expected null to be 'a3f9e1'`.
-- integration `39 failed (39)` across the four files (16 + 10 + 11 + 2), every one
-  at a status or plan assertion: `expected 500 to be 200/401/403/404/422`,
-  `expected [] to include 'dispatches_user_queued_at'`.
+- `indexes.test.ts` `2 failed, 17 passed (19)` — the two §9.5 names are documented
+  tenant-scope exceptions the registry does not declare yet: `documented exception
+'dispatches_user_queued_at' is not declared in INDEX_SPECS` and `expected [
+'event_images_event_asset_unique' ] to deeply equal [ …(3) ]`. Declaring the two
+  specs in `INDEX_SPECS` is exactly what closes them.
+- integration `49 failed (49)` across the four files (22 + 12 + 13 + 2),
+  every one at a status or plan assertion:
+  `expected 501 to be 200/401/403/404/422`, `resend 1 of the allowed 20: expected
+501 to be 200`, `expected [] to include 'dispatches_user_queued_at'`.
 
 The honest RED (stubs deleted) is `Cannot find package '@/…'` on the seven suites
 plus `TS2307` on the nine route/module imports. The stubs were deleted and
@@ -162,9 +228,22 @@ plus `TS2307` on the nine route/module imports. The stubs were deleted and
    `getNamedRouteRegex("/api/v1/admin/notifications:resend")` escapes the colon and
    matches only the literal path, so the folder is a static segment and not a
    dynamic parameter.
-6. **Two summary cases exist beyond the card's six bullets** (`groupBy=channel`, and
-   `groupBy=skipReason`), because a shipped route with no pin would otherwise be
-   unowned. They pin the same response shape, not a new contract.
+6. **Summary cases exist beyond the card's six bullets** (`groupBy=channel`,
+   `groupBy=skipReason`, the zeroed window, the `groupBy` refusal and the malformed
+   `from` refusal), because a shipped route with no pin would otherwise be unowned.
+   They pin the same response and refusal shapes, not a new contract.
+7. **The audit snapshot shapes are a pinned design choice, not a contract
+   sentence.** §9.1 requires one audit row carrying a `reason`; it does not dictate
+   `before`/`after`. This lane pins an empty `before` and a ledger-facts `after` for
+   a resend, and the removed row's facts with an empty `after` for a delete. A
+   full-row snapshot would be defensible too, but it would copy the rendered body
+   into `auditLogs`, where it outlives the dispatch's own TTL — so the narrower
+   shape is the one pinned (§0.15, §D8).
+8. **The factory defaults now mirror `dispatchBase`.** `status: "queued"`,
+   `attempts: 0`, a fresh `tenantId`, `expireAt = queuedAt + 180 days`, and
+   `originalDispatchId`/`digestBucketId` absent unless a case overrides them — the
+   fields the fan-out writes only on a redelivery or a digest-flush failure. No case
+   asserts a default; every case that cares states its override.
 
 ## Out of scope
 

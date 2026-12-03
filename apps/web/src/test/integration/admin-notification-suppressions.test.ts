@@ -43,6 +43,12 @@ import { expectContractResponse } from "../helpers/contract-response";
  * `hard_bounce`. The row is removed (a suppression that is merely flagged would
  * not stop the next send).
  *
+ * That audit row (ADR-1011 §D8) carries action
+ * `admin.notification_suppression.deleted`, target `{ kind:
+ * "notification_suppression", id }`, the operator's `reason`, the removed row's
+ * facts in `before` — with the digest redacted (§0.15) — and an empty `after`,
+ * because a removal leaves nothing behind.
+ *
  * ## Assumption recorded in ADR-1011
  *
  * "Deleting" is a real removal, not `expiresAt = now`: the resolver already
@@ -84,8 +90,8 @@ interface ErrorBody {
 /** The sentence §9.5 requires on a removed `hard_bounce` row. */
 const HARD_BOUNCE_WARNING = "Re-sending to a hard-bounced address damages sender reputation.";
 
-/** A digest whose first six characters are `a3f9e1`. */
-const DIGEST = `a3f9e1${"0123456789abcdef".repeat(3)}0123456789ab`;
+/** A 64-hex digest whose first six characters are `a3f9e1`. */
+const DIGEST = `a3f9e1${"0123456789abcdef".repeat(3)}0123456789`;
 
 let app: TestApp;
 let admin: AdminCaller;
@@ -175,7 +181,7 @@ describe("GET /admin/notification-suppressions — the do-not-send list (§9.5)"
       createdAt: new Date("2026-11-25T10:00:00.000Z"),
     });
     const older = await seedSuppression({
-      contactHash: `sha256:b4c0d2${"fedcba9876543210".repeat(3)}fedcba987654`,
+      contactHash: `sha256:b4c0d2${"fedcba9876543210".repeat(3)}fedcba9876`,
       createdAt: new Date("2026-11-21T10:00:00.000Z"),
     });
 
@@ -244,15 +250,31 @@ describe("DELETE /admin/notification-suppressions/{id} (§9.5)", () => {
 
     const audits = await app.db.collection(COLLECTIONS.auditLogs).find({}).toArray();
     expect(audits).toHaveLength(1);
-    expect(audits[0]).toMatchObject({
-      action: expect.stringMatching(/^admin\./),
-      target: { id: suppression.toHexString() },
+    const audit = audits[0];
+    // The row names the privileged act, the durable fact it removed, and the
+    // operator who did it (§20.2, §9.1). The target kind is part of the closed
+    // `AdminMutationTarget` union — `notification_suppression` (ADR-1011 §D8).
+    expect(audit).toMatchObject({
+      action: "admin.notification_suppression.deleted",
+      target: { kind: "notification_suppression", id: suppression.toHexString() },
+      actor: {
+        kind: "admin",
+        id: admin.userId.toHexString(),
+      },
       reason,
     });
-    expect(audits[0]?.actor).toMatchObject({
-      kind: "admin",
-      id: admin.userId.toHexString(),
+    // `before` is the removed row's own facts; `after` is empty because a
+    // removal leaves nothing behind. The digest never reaches the row: the
+    // redactor replaces a `contactHash` value (§0.15, ADR-1006 §D2).
+    expect(audit?.before).toMatchObject({
+      channel: "email",
+      reason: "hard_bounce",
+      scope: "all",
     });
+    expect(audit?.after).toEqual({});
+    expect(JSON.stringify(audit)).not.toContain(DIGEST);
+    expect(/\b[0-9a-f]{64}\b/.test(JSON.stringify(audit))).toBe(false);
+    expect(audit?.actor).not.toHaveProperty("ip");
   });
 
   it("I6: removes an unsubscribe suppression without a warning", async () => {
@@ -342,5 +364,43 @@ describe("the admin label on the suppressions surface (§9.1)", () => {
     expect(
       await app.db.collection(COLLECTIONS.notificationSuppressions).findOne({ _id: suppression })
     ).not.toBeNull();
+  });
+
+  it("refuses a platform admin without a second factor's list with 403 admin_2fa_required", async () => {
+    const noSecondFactor = await signInPlatformAdmin(app, "op147-suppressions-no-2fa", {
+      twoFactor: false,
+    });
+
+    const response = await listSuppressions(
+      adminRequest("/api/v1/admin/notification-suppressions", {
+        method: "GET",
+        cookie: noSecondFactor.cookie,
+      })
+    );
+    const body = (await response.json()) as ErrorBody;
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("admin_2fa_required");
+  });
+
+  it("refuses a platform admin without a second factor's delete with 403 admin_2fa_required and keeps the row", async () => {
+    const noSecondFactor = await signInPlatformAdmin(app, "op147-suppressions-no-2fa", {
+      twoFactor: false,
+    });
+    const suppression = await seedSuppression({ reason: "hard_bounce" });
+
+    const response = await remove(
+      suppression.toHexString(),
+      { reason: "checked" },
+      noSecondFactor.cookie
+    );
+    const body = (await response.json()) as ErrorBody;
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("admin_2fa_required");
+    expect(
+      await app.db.collection(COLLECTIONS.notificationSuppressions).findOne({ _id: suppression })
+    ).not.toBeNull();
+    expect(await app.db.collection(COLLECTIONS.auditLogs).countDocuments({})).toBe(0);
   });
 });

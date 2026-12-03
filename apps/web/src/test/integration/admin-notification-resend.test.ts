@@ -1,5 +1,5 @@
 import { ObjectId } from "mongodb";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { POST as resendDispatch } from "@/app/api/v1/admin/notifications:resend/route";
 import { COLLECTIONS } from "@/server/db/collections";
@@ -50,6 +50,12 @@ import { makeDispatchRow } from "../factories/dispatch-row";
  * `contactHash`, `status: "sent"`, `sentAt`, the memory outbox's `providerRef`,
  * `dedupeKey: null` and `originalDispatchId`.
  *
+ * The same call writes exactly one `auditLogs` row (§9.1): action
+ * `admin.notification.resend`, target `{ kind: "notification_dispatch", id:
+ * <new id> }`, the operator's `reason`, an empty `before` (a resend changes no
+ * existing row) and an `after` naming the ledger facts — never the rendered
+ * copy, the digest or the address (§0.15, ADR-1011 §D8).
+ *
  * ## Assumptions recorded in ADR-1011
  *
  * The happy path is pinned against a **variable-free** template. The shipped
@@ -74,6 +80,16 @@ interface ErrorBody {
   readonly error: { readonly code: string; readonly details?: Record<string, unknown> };
 }
 
+/** One `auditLogs` row, as the §9.1 cases read it. */
+interface AuditRow {
+  readonly actor?: { readonly kind?: string; readonly id?: string };
+  readonly action?: string;
+  readonly target?: { readonly kind?: string; readonly id?: string };
+  readonly before?: unknown;
+  readonly after?: unknown;
+  readonly reason?: unknown;
+}
+
 /** The non-OTP type the happy path resends; its seeded copy has no variables. */
 const RESENDABLE_TYPE = "account.welcome";
 
@@ -82,6 +98,17 @@ const OTP_TYPE = "auth.otp.email.requested";
 
 /** The current template version the resend must pick up (the original holds 1). */
 const CURRENT_TEMPLATE_VERSION = 7;
+
+/**
+ * The instant both 20/hour cases run at.
+ *
+ * `Date` is frozen there, so all 21 calls of a burst fall inside one fixed
+ * window. A real clock can cross the window boundary between the 20th and the
+ * 21st call, which would turn a correct per-admin limiter red and a broken one
+ * green; the anchored instant is what makes the cap a deterministic fact
+ * (ADR-1011 §D7).
+ */
+const BURST_INSTANT = new Date("2027-03-01T00:00:00.000Z");
 
 let app: TestApp;
 let admin: AdminCaller;
@@ -95,6 +122,12 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await app.cleanup();
+});
+
+// A case that freezes `Date` (the two 20/hour bursts) restores the real clock
+// even when it fails, so a later case never runs at an anchored instant.
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 beforeEach(async () => {
@@ -204,6 +237,15 @@ async function storedDispatch(id: ObjectId): Promise<Record<string, unknown> | n
   return app.db.collection(COLLECTIONS.dispatches).findOne({ _id: id });
 }
 
+/**
+ * Every `auditLogs` row the run wrote.
+ *
+ * @returns The stored rows in insertion order.
+ */
+async function auditRows(): Promise<AuditRow[]> {
+  return (await app.db.collection(COLLECTIONS.auditLogs).find({}).toArray()) as AuditRow[];
+}
+
 describe("POST /admin/notifications:resend — a new ledger row (§9.5)", () => {
   it("I3: re-renders from the current template into a new row linked by originalDispatchId", async () => {
     const tenantId = new ObjectId();
@@ -277,6 +319,49 @@ describe("POST /admin/notifications:resend — a new ledger row (§9.5)", () => 
     expect(await app.db.collection(COLLECTIONS.dispatches).countDocuments({})).toBe(2);
   });
 
+  it("I3: writes one §9.1 audit row naming the new dispatch, never the copy", async () => {
+    const original = await seedDeliverable();
+    const reason = "customer did not receive it";
+
+    const response = await resend({ dispatchId: original.toHexString(), reason });
+    const body = (await response.json()) as ResendBody;
+    expect(response.status).toBe(200);
+
+    const rows = await auditRows();
+    expect(rows).toHaveLength(1);
+    const audit = rows[0];
+
+    // The audit row names the privileged act, the durable fact this mutation
+    // created (the new dispatch), and the operator who did it (§20.2, §9.1).
+    // `notification_dispatch` is a member of the closed `AdminMutationTarget`
+    // union (ADR-1011 §D8).
+    expect(audit).toMatchObject({
+      action: "admin.notification.resend",
+      target: { kind: "notification_dispatch", id: body.dispatchId },
+      actor: { kind: "admin", id: admin.userId.toHexString() },
+      reason,
+    });
+    // A resend changes nothing that existed before, so `before` is empty; the
+    // `after` snapshot carries the ledger facts, not the rendered copy.
+    expect(audit?.before).toEqual({});
+    expect(audit?.after).toMatchObject({
+      typeKey: RESENDABLE_TYPE,
+      channel: "email",
+      status: "sent",
+    });
+    expect(String((audit?.after as { originalDispatchId?: unknown }).originalDispatchId)).toBe(
+      original.toHexString()
+    );
+    // §0.15: neither the rendered copy, nor the recipient's digest, nor the
+    // address reaches the audit log.
+    const stored = JSON.stringify(audit);
+    expect(stored).not.toContain("Welcome to OpenPic");
+    expect(stored).not.toContain("Your account is ready.");
+    expect(stored).not.toContain(recipientDigest());
+    expect(stored).not.toContain(recipient.identity.email);
+    expect(audit?.actor).not.toHaveProperty("ip");
+  });
+
   it("I3: answers 404 for a dispatch id that names no row", async () => {
     const response = await resend({
       dispatchId: new ObjectId().toHexString(),
@@ -328,6 +413,12 @@ describe("POST /admin/notifications:resend — a new ledger row (§9.5)", () => 
     const burstAdmin = await signInPlatformAdmin(app, "op147-resend-burst");
     const original = await seedDeliverable();
 
+    // One anchored window for the whole burst (ADR-1011 §D7): the 20 allowed
+    // calls and the 21st denial all read the same instant, so the cap is
+    // measured as a fact rather than against a window that may roll over.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(BURST_INSTANT);
+
     for (let attempt = 1; attempt <= 20; attempt += 1) {
       const allowed = await resend(
         { dispatchId: original.toHexString(), reason: `retry ${String(attempt)}` },
@@ -356,6 +447,10 @@ describe("POST /admin/notifications:resend — a new ledger row (§9.5)", () => 
     const burstAdmin = await signInPlatformAdmin(app, "op147-resend-burst-owner");
     const secondAdmin = await signInPlatformAdmin(app, "op147-resend-burst-other");
     const original = await seedDeliverable();
+
+    // Same anchored window as the 21st-resend case (ADR-1011 §D7).
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(BURST_INSTANT);
 
     for (let attempt = 1; attempt <= 20; attempt += 1) {
       const allowed = await resend(
@@ -400,5 +495,23 @@ describe("the admin label on the resend (§9.1)", () => {
     expect(response.status).toBe(403);
     expect(body.error.code).toBe("forbidden");
     expect(await app.db.collection(COLLECTIONS.dispatches).countDocuments({})).toBe(1);
+  });
+
+  it("refuses a platform admin whose account never enrolled a second factor with 403 admin_2fa_required", async () => {
+    const noSecondFactor = await signInPlatformAdmin(app, "op147-resend-no-2fa", {
+      twoFactor: false,
+    });
+    const original = await seedDeliverable();
+
+    const response = await resend(
+      { dispatchId: original.toHexString(), reason: "customer did not receive it" },
+      noSecondFactor.cookie
+    );
+    const body = (await response.json()) as ErrorBody;
+
+    expect(response.status).toBe(403);
+    expect(body.error.code).toBe("admin_2fa_required");
+    expect(await app.db.collection(COLLECTIONS.dispatches).countDocuments({})).toBe(1);
+    expect(await app.db.collection(COLLECTIONS.auditLogs).countDocuments({})).toBe(0);
   });
 });

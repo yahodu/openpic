@@ -18,7 +18,7 @@ import { contactHashPrefix } from "@/server/admin/dispatch-forensics";
  */
 
 /** A 64-character digest whose first six characters are `a3f9e1`. */
-const DIGEST = `a3f9e1${"0123456789abcdef".repeat(3)}0123456789ab`;
+const DIGEST = `a3f9e1${"0123456789abcdef".repeat(3)}0123456789`;
 
 describe("the contactHashPrefix projection (§9.5)", () => {
   it("keeps the first six characters of a dispatch row's bare digest", () => {

@@ -20,8 +20,10 @@ import { makeDispatchRow } from "../factories/dispatch-row";
  *
  *   - `GET /admin/notification-dispatches?userId=&typeKey=&channel=&status=&skipReason=&eventId=&from=&to=&cursor=`
  *     returns the rows, `contactHashPrefix` (six characters of the digest,
- *     never the digest and never a contact), and the retained copy **only where
- *     the type retains one** — a `retainBody: false` OTP row has no body, ever.
+ *     never the digest and never a contact), and **never** the stored copy: not
+ *     the `retainBody: false` OTP body (rule 6) and not the retained copy of a
+ *     type that keeps one either — the ledger's copy exists for a redelivery,
+ *     not for a support console (ADR-1011 §D4).
  *   - `GET /admin/notification-dispatches/summary?from=&to=&groupBy=typeKey|channel|skipReason`
  *     turns the same window into sent/delivered/bounce/skip rates per group.
  *
@@ -117,8 +119,8 @@ interface ErrorBody {
   readonly error: { readonly code: string; readonly details?: { readonly fields?: string[] } };
 }
 
-/** A digest whose first six characters are `a3f9e1`. */
-const CONTACT_HASH = `a3f9e1${"0123456789abcdef".repeat(3)}0123456789ab`;
+/** A 64-hex digest (§19.5) whose first six characters are `a3f9e1`. */
+const CONTACT_HASH = `a3f9e1${"0123456789abcdef".repeat(3)}0123456789`;
 
 /** The window the summary cases measure; fixed so the arithmetic is exact. */
 const FROM_ISO = "2026-12-01T00:00:00.000Z";
@@ -283,6 +285,35 @@ describe("GET /admin/notification-dispatches — the support ledger view (§9.5)
     expect(body.data).toHaveLength(1);
     expect(body.data[0]).not.toHaveProperty("subject");
     expect(body.data[0]).not.toHaveProperty("body");
+    expect(JSON.stringify(body)).not.toContain(code);
+  });
+
+  it("I2: never returns the stored copy of a type that retains one either", async () => {
+    const recipient = new ObjectId();
+    // A non-OTP type whose `retainBody` is true: the row really does store the
+    // copy, and the support read must still not publish it. The code-shaped
+    // string makes a leak visible even if the projection forgot the field name.
+    const code = "482913";
+    await seedDispatch({
+      userId: recipient,
+      typeKey: "account.welcome",
+      channelGroup: "email",
+      channel: "email",
+      status: "sent",
+      subject: "Welcome to OpenPic",
+      body: `Your account is ready. Reference ${code}.`,
+      contactHash: CONTACT_HASH,
+    });
+
+    const response = await list(`userId=${recipient.toHexString()}`);
+    const body = await bodyOf<DispatchListBody>(response);
+
+    expect(response.status).toBe(200);
+    expectContractResponse(response, body);
+    expect(body.data).toHaveLength(1);
+    expect(body.data[0]).not.toHaveProperty("subject");
+    expect(body.data[0]).not.toHaveProperty("body");
+    expect(JSON.stringify(body)).not.toContain("Welcome to OpenPic");
     expect(JSON.stringify(body)).not.toContain(code);
   });
 
@@ -475,6 +506,46 @@ describe("GET /admin/notification-dispatches/summary — deliverability rates (�
     expect(body.buckets.map((bucket) => bucket.key)).toEqual(["email"]);
     expect(body.buckets[0]?.total).toBe(7);
   });
+
+  it("I6: answers a zeroed window with no buckets when nothing was queued in it", async () => {
+    const emptyFrom = "2025-01-01T00:00:00.000Z";
+    const emptyTo = "2025-01-02T00:00:00.000Z";
+
+    const response = await summary(`from=${emptyFrom}&to=${emptyTo}`);
+    const body = await bodyOf<DispatchSummaryBody>(response);
+
+    expect(response.status).toBe(200);
+    expectContractResponse(response, body);
+    expect(body).toEqual({
+      from: emptyFrom,
+      to: emptyTo,
+      groupBy: "typeKey",
+      total: 0,
+      counts: { queued: 0, sent: 0, delivered: 0, failed: 0, skipped: 0, bounced: 0 },
+      rates: { sent: 0, delivered: 0, bounce: 0, skip: 0 },
+      buckets: [],
+    });
+  });
+
+  it("I6: refuses a groupBy outside typeKey, channel and skipReason with 422", async () => {
+    const response = await summary(`from=${FROM_ISO}&to=${TO_ISO}&groupBy=status`);
+    const body = await bodyOf<ErrorBody>(response);
+
+    expect(response.status).toBe(422);
+    expectContractResponse(response, body);
+    expect(body.error.code).toBe("validation_failed");
+    expect(body.error.details?.fields).toEqual(["groupBy"]);
+  });
+
+  it("I6: refuses a malformed from instant with 422 naming the field", async () => {
+    const response = await summary("from=yesterday&to=2026-12-02T00:00:00.000Z");
+    const body = await bodyOf<ErrorBody>(response);
+
+    expect(response.status).toBe(422);
+    expectContractResponse(response, body);
+    expect(body.error.code).toBe("validation_failed");
+    expect(body.error.details?.fields).toEqual(["from"]);
+  });
 });
 
 describe("the admin label on the forensics reads (§9.1)", () => {
@@ -508,4 +579,25 @@ describe("the admin label on the forensics reads (§9.1)", () => {
     expectContractResponse(response, body);
     expect(body.error.code).toBe("forbidden");
   });
+
+  it.each(READS)(
+    "refuses a platform admin whose account never enrolled a second factor a read of %s with 403 admin_2fa_required",
+    async (_path, handler) => {
+      const noSecondFactor = await signInPlatformAdmin(app, "op147-dispatches-no-2fa", {
+        twoFactor: false,
+      });
+
+      const response = await handler(
+        adminRequest("/api/v1/admin/notification-dispatches", {
+          method: "GET",
+          cookie: noSecondFactor.cookie,
+        })
+      );
+      const body = await bodyOf<ErrorBody>(response);
+
+      expect(response.status).toBe(403);
+      expectContractResponse(response, body);
+      expect(body.error.code).toBe("admin_2fa_required");
+    }
+  );
 });
