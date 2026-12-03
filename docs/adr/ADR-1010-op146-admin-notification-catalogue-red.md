@@ -413,3 +413,24 @@ around it is untouched. Measured in this worktree after the fix: the focused sui
 is `22 passed (22)`, and the whole `integration` project is `187 files, 2039
 passed` with no failures; `tsc --noEmit` exits 0. The defect was in the arrange,
 not in the production code, which stays untouched.
+
+## GREEN final measurement (gate head `fd8069cd`)
+
+The dispute above is closed: no assertion, factory or fixture changed, and the
+production code did not move for it. The table supersedes the "Measurement"
+paragraph of the sign-off.
+
+| Check                         | Result                                     |
+| ----------------------------- | ------------------------------------------ |
+| focused unit (2 specs)        | `46 passed (46)`                           |
+| focused integration (3 specs) | `48 passed (48)`                           |
+| full `unit` project           | `233 files, 4237 passed \| 3 skipped`      |
+| full `integration` project    | `187 files, 2039 passed`                   |
+| `pnpm typecheck`              | exit 0                                     |
+| `prettier --check .`          | clean                                      |
+| scoped `eslint`               | 0 errors, 6 pre-existing security warnings |
+
+The five pinned spec files travel in this PR unchanged from the RED head
+`cf74de0c` apart from the reviewed `clearDispatches()` arrange fix in
+`admin-notification-templates.test.ts` (12 insertions, 5 deletions, no assertion
+touched).
