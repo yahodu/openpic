@@ -179,6 +179,10 @@ function entry(
 /** Every route under `/api/v1`, as the pipeline declares it. */
 export const ROUTE_REGISTRY: readonly RouteRegistration[] = [
   entry("/api/v1/addons", ["GET"], "optional", "read.normal", "none", "§3.6", false),
+  // OP-143 §1/§9.2: the admin namespace's one route so far; the rule in
+  // `admin-route-conformance.test.ts` holds every later admin route to the same
+  // `admin` label, `admin` rate class and §9.x section.
+  entry("/api/v1/admin/invitations", ["POST"], "admin", "admin", "required", "§9.2", true),
   entry("/api/v1/echo", ["POST"], "optional", "write.normal", "optional", "§4.2", true),
   entry(
     "/api/v1/events/:eventId/access-links/:slug/qr",
@@ -1093,8 +1097,10 @@ export const ROUTE_REGISTRY: readonly RouteRegistration[] = [
     null,
     false
   ),
+  entry("/api/v1/test-support/audit-logs", ["GET"], "test_only", "none", "none", null, false),
   entry("/api/v1/test-support/logs", ["GET"], "test_only", "none", "none", null, false),
   entry("/api/v1/test-support/otp", ["GET"], "test_only", "none", "none", null, false),
+  entry("/api/v1/test-support/platform-role", ["POST"], "test_only", "none", "none", null, true),
   entry("/api/v1/test-support/storage/:token", ["PUT"], "test_only", "none", "none", null, false),
   entry("/api/v1/uploads/config", ["GET"], "user", "read.normal", "none", "§5.1", false),
   entry("/api/v1/webhooks/:provider", ["POST"], "webhook", "webhook", "none", "§10.1", false),

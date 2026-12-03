@@ -89,7 +89,7 @@ export default defineConfig({
   projects: [
     {
       name: "api",
-      testIgnore: /auth-production\.spec\.ts/,
+      testIgnore: /(auth-production|admin-test-support-production)\.spec\.ts/,
       use: {
         baseURL: E2E_BASE_URL,
         extraHTTPHeaders: { accept: "application/json" },
@@ -97,7 +97,7 @@ export default defineConfig({
     },
     {
       name: "api-production",
-      testMatch: /auth-production\.spec\.ts/,
+      testMatch: /(auth-production|admin-test-support-production)\.spec\.ts/,
       use: {
         baseURL: PRODUCTION_BASE_URL,
         extraHTTPHeaders: { accept: "application/json" },

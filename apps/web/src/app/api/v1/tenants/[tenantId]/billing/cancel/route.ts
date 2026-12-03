@@ -61,7 +61,7 @@ export const POST = defineRoute({
   route: "/api/v1/tenants/:tenantId/billing/cancel",
   body: cancelRequestSchema,
   response: cancelResponseSchema,
-  auth: (ctx, request) => userAuth()(ctx, request),
+  auth: (ctx, request) => userAuth({ blockImpersonation: true })(ctx, request),
   tenant: ownerOnlyTenant(),
   handler: async (ctx) => {
     const scope = requireTenantScope(ctx);

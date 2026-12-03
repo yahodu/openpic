@@ -1,9 +1,10 @@
 import { ObjectId } from "mongodb";
 
+import { assertNotImpersonating } from "@/server/admin/impersonation";
 import { getAuth } from "@/server/auth";
 import { requireAuth } from "@/server/auth/guards";
 import { getDb } from "@/server/db/mongo";
-import type { HandlerContext } from "@/server/http/define-route";
+import type { HandlerContext, RouteStage } from "@/server/http/define-route";
 import { appError } from "@/server/http/errors";
 
 import type { TenantRole } from "./permissions";
@@ -18,9 +19,30 @@ import type { TenantRole } from "./permissions";
  * logic.
  */
 
+/** Options accepted by {@link userAuth}. */
+export interface UserAuthOptions {
+  /**
+   * Refuse an impersonation session with `403 forbidden` (contract §9.1: support
+   * may read as the user, never mutate billing as them).
+   *
+   * The check lives in the auth stage so it runs **before** body validation — an
+   * impersonated caller is refused even when the body is invalid too.
+   */
+  readonly blockImpersonation?: boolean;
+}
+
 /** The `user` auth stage, built per request so it reads validated config. */
-export function userAuth(): ReturnType<typeof requireAuth> {
-  return requireAuth("user", { auth: getAuth(), database: getDb() });
+export function userAuth(options: UserAuthOptions = {}): RouteStage {
+  const stage = requireAuth("user", { auth: getAuth(), database: getDb() });
+  if (options.blockImpersonation !== true) {
+    return stage;
+  }
+
+  return async (ctx, request) => {
+    const result = await stage(ctx, request);
+    assertNotImpersonating(ctx);
+    return result;
+  };
 }
 
 /** The resolved workspace scope, guaranteed by the tenant stage. */

@@ -384,6 +384,22 @@ export const COMPLIANCE_ERROR_CODES = ["invalid_scope", "invalid_verified_email"
 export type ComplianceErrorCode = (typeof COMPLIANCE_ERROR_CODES)[number];
 
 /**
+ * Admin-surface codes (contract §9.1, Appendix A.2/A.5).
+ *
+ * `reason_required` (`422`) refuses a destructive or financially material admin
+ * mutation whose body carries no usable `reason` (1–500 characters), and
+ * `last_admin` (`409`) refuses a demotion or ban that would leave the platform
+ * with no active administrator. Neither is a member of {@link ERROR_CODES},
+ * which the server error catalogue pins to exactly the base Appendix A table, so
+ * they are appended to the client-facing enum and transported from their own
+ * table (OP-143, ADR-1006 §D1/§D5). Append-only, like every other code.
+ */
+export const ADMIN_ERROR_CODES = ["reason_required", "last_admin"] as const;
+
+/** A member of the closed {@link ADMIN_ERROR_CODES} set. */
+export type AdminErrorCode = (typeof ADMIN_ERROR_CODES)[number];
+
+/**
  * Codes a shared pipeline stage emits whose HTTP transport is defined by the
  * stage's own story (API contract §0.9) rather than by Appendix A.
  *
@@ -455,6 +471,7 @@ export const API_ERROR_CODES = [
   ...CONSENT_ERROR_CODES,
   ...SELFIE_ERROR_CODES,
   ...COMPLIANCE_ERROR_CODES,
+  ...ADMIN_ERROR_CODES,
 ] as const;
 
 /** A member of the {@link API_ERROR_CODES} set. */
@@ -481,7 +498,8 @@ export type AppErrorCode =
   | CollaborationErrorCode
   | ConsentErrorCode
   | SelfieErrorCode
-  | ComplianceErrorCode;
+  | ComplianceErrorCode
+  | AdminErrorCode;
 
 /** Zod enum mirroring {@link API_ERROR_CODES}, for validating `error.code`. */
 export const errorCodeSchema = z.enum(API_ERROR_CODES);

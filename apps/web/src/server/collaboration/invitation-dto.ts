@@ -35,6 +35,14 @@ import type { NormalizedInvitee } from "./invitations";
 /** The invitation discriminator every co-organizer invite carries (§13.6). */
 export const EVENT_CO_ORGANIZER_KIND = "event_co_organizer";
 
+/**
+ * The tenantless, platform-level invitation kind (§13.6, ADR-1006 §D6).
+ *
+ * A `platform_admin` invitation carries no `tenantId` and no `eventId`, and its
+ * acceptance grants `userProfiles.platformRole: "admin"` instead of a membership.
+ */
+export const PLATFORM_ADMIN_KIND = "platform_admin";
+
 /** The role granted on acceptance (§2.3). */
 export const CO_ORGANIZER_ROLE = "co_organizer";
 

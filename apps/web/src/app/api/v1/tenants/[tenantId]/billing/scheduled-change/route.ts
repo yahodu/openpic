@@ -26,7 +26,7 @@ const noContentSchema = z.null();
 export const DELETE = defineRoute({
   route: "/api/v1/tenants/:tenantId/billing/scheduled-change",
   response: noContentSchema,
-  auth: (ctx, request) => userAuth()(ctx, request),
+  auth: (ctx, request) => userAuth({ blockImpersonation: true })(ctx, request),
   tenant: tenantStage(),
   handler: async (ctx) => {
     const scope = requireTenantScope(ctx);

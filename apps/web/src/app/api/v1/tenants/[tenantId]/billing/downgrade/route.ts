@@ -101,7 +101,7 @@ export const POST = defineRoute({
   route: "/api/v1/tenants/:tenantId/billing/downgrade",
   body: downgradeRequestSchema,
   response: downgradeResponseSchema,
-  auth: (ctx, request) => userAuth()(ctx, request),
+  auth: (ctx, request) => userAuth({ blockImpersonation: true })(ctx, request),
   tenant: tenantStage(),
   handler: async (ctx) => {
     const scope = requireTenantScope(ctx);

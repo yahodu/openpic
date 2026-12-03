@@ -231,7 +231,7 @@ export const POST = defineRoute({
   route: "/api/v1/tenants/:tenantId/billing/checkout",
   body: checkoutRequestSchema,
   response: checkoutEnvelopeSchema,
-  auth: (ctx, request) => userAuth()(ctx, request),
+  auth: (ctx, request) => userAuth({ blockImpersonation: true })(ctx, request),
   tenant: tenantStage(),
   idempotency: idempotencyStage({ store: mongoIdempotencyStore(), required: true }),
   rateLimit: rateLimitStage({

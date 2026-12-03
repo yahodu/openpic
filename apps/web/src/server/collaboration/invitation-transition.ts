@@ -9,7 +9,12 @@ import { getLogger } from "@/server/logging";
 import { closeActionAffordance } from "@/server/notifications/action-affordance";
 import { platformRepo, type RepositoryCollection } from "@/server/repos";
 import { decideTerminalOutcome } from "./invitation-decision";
-import { hexId, type InvitationDecisionBody, type InvitationRow } from "./invitation-dto";
+import {
+  hexId,
+  PLATFORM_ADMIN_KIND,
+  type InvitationDecisionBody,
+  type InvitationRow,
+} from "./invitation-dto";
 
 /**
  * The terminal transition of one invitation decision (OP-121, contract §2.3
@@ -142,9 +147,26 @@ async function transition(ctx: DecisionContext, invitationId: ObjectId): Promise
 
     const row = written as DecisionInvitationRow;
     const invitationHex = invitationId.toHexString();
-    const tenantHex = hexId(row.tenantId);
 
     await closeInvitationAffordance(db, invitationHex, now, via, session);
+
+    // §9.2/§D7: a platform-admin invitation is accepted in place — there is no
+    // tenant and no event, and acceptance grants the platform role itself. The
+    // new admin still needs 2FA before any admin route works (§0.3).
+    if (row.kind === PLATFORM_ADMIN_KIND) {
+      if (decision === "accept") {
+        await platformRepo(db)
+          .collection("userProfiles")
+          .updateOne(
+            { userId: new ObjectId(userId) },
+            { $set: { platformRole: "admin", updatedAt: now } },
+            { session }
+          );
+      }
+      return true;
+    }
+
+    const tenantHex = hexId(row.tenantId);
 
     if (decision === "reject") {
       await emitDomainEvent(
@@ -227,7 +249,9 @@ function decisionBody(
     resolvedAt: resolvedAt.toISOString(),
     resolvedVia,
     alreadyResolved,
-    ...(decision === "accept" && status === "accepted"
+    // A platform-admin acceptance grants the role, not a membership: it names no
+    // event and redirects nowhere (ADR-1006 §D7).
+    ...(decision === "accept" && status === "accepted" && row.kind !== PLATFORM_ADMIN_KIND
       ? {
           membership: { eventId, role: "co_organizer" as const },
           redirectUrl: `/events/${eventId}/images`,

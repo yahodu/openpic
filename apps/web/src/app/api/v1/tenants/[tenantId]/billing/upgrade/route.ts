@@ -210,7 +210,7 @@ function upstreamUnavailable(provider: string): ReturnType<typeof appError> {
 export const POST = defineRoute({
   route: "/api/v1/tenants/:tenantId/billing/upgrade",
   response: upgradeEnvelopeSchema,
-  auth: (ctx, request) => userAuth()(ctx, request),
+  auth: (ctx, request) => userAuth({ blockImpersonation: true })(ctx, request),
   tenant: ownerOnlyTenant(),
   idempotency: idempotencyStage({ store: mongoIdempotencyStore(), required: true }),
   handler: async (ctx) => {
