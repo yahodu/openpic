@@ -25,7 +25,11 @@ const AUDIT_RETENTION_MS = 400 * 24 * 60 * 60 * 1000;
 
 /** The `auditLogs` action union this lane writes (schema §20.2, ADR-0970 §D1). */
 export type AuditLogAction =
-  "member.role_changed" | "member.removed" | "subscription.downgraded" | AdminAuditLogAction;
+  | "member.role_changed"
+  | "member.removed"
+  | "subscription.downgraded"
+  | "user.contact.viewed"
+  | AdminAuditLogAction;
 
 /**
  * An admin action (schema §20.2, ADR-1006).
@@ -69,8 +73,8 @@ export interface AuditAdminActor {
 /** The acting principal (§D2, §D3). */
 export type AuditActor = AuditUserActor | AuditSystemActor | AuditAdminActor;
 
-/** The durable fact a row names (`user`, `subscription`, `invitation`). */
-export type AuditTargetKind = "user" | "subscription" | "invitation";
+/** The durable fact a row names (`user`, `subscription`, `invitation`, `tenant`). */
+export type AuditTargetKind = "user" | "subscription" | "invitation" | "tenant";
 
 /** One `auditLogs` document, minus the two instants the writer stamps (§D2). */
 export interface AuditLogEntry {

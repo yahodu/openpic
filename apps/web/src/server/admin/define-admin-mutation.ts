@@ -17,6 +17,7 @@ import { requestLogger } from "@/server/logging";
 import { systemClock } from "@/server/runtime/clock";
 
 import { redactAuditSnapshot } from "./audit-redactor";
+import { withAdminRosterLock } from "./last-admin";
 import { validateAdminReason } from "./reason";
 
 /**
@@ -38,7 +39,7 @@ import { validateAdminReason } from "./reason";
 
 /** The audit target an admin mutation names; the invitation id, never an invitee. */
 export interface AdminMutationTarget {
-  readonly kind: "user" | "subscription" | "invitation";
+  readonly kind: "user" | "subscription" | "invitation" | "tenant";
   readonly id: string;
 }
 
@@ -55,6 +56,8 @@ export interface AdminMutationOutcome<TResponse> {
   readonly target?: AdminMutationTarget;
   /** The wire status; `200` unless the mutation creates a resource (`201`). */
   readonly status?: number;
+  /** The audit action, when the mutation's own verb is finer than the declaration's. */
+  readonly action?: `admin.${string}`;
 }
 
 /** What `mutate` is handed: the transaction, the validated body and the reason. */
@@ -67,6 +70,8 @@ export interface AdminMutationInput<TBody> {
   readonly reason: string | null;
   /** The acting admin's Better Auth user id. */
   readonly actor: string;
+  /** The inbound request, so a `/{id}/…` route can name its path parameter. */
+  readonly request: Request;
 }
 
 /** One admin mutation's declaration. */
@@ -87,6 +92,12 @@ export interface AdminMutationDeclaration<TBody, TResponse> {
   readonly idempotency?: RouteStage;
   /** The audit target, named from the validated body. */
   readonly target?: (input: { readonly body: TBody }) => AdminMutationTarget;
+  /**
+   * Serialise the guard-and-write pair with every other roster transition
+   * (ADR-1007 §D9): two concurrent demotions must not both read the same
+   * active-admin count.
+   */
+  readonly serialise?: boolean;
   /** The mutation and the snapshots it must be audited with. */
   readonly mutate: (input: AdminMutationInput<TBody>) => Promise<AdminMutationOutcome<TResponse>>;
 }
@@ -96,9 +107,10 @@ export interface AdminMutationDeclaration<TBody, TResponse> {
  *
  * The decision comes from the shipped {@link evaluateAuth} table — this stage
  * only publishes the principal for the later stages and names the refusal on the
- * admin log.
+ * admin log. Exported so every admin route, read or write, reuses the one stage
+ * rather than re-implementing the label (ADR-1007, consequences).
  */
-function adminAuthStage(): RouteStage {
+export function adminAuthStage(): RouteStage {
   return async (ctx: RouteStageContext, request: Request): Promise<void> => {
     const principal = await resolvePrincipal(request, { auth: getAuth(), database: getDb() });
     const decision = evaluateAuth("admin", { principal, now: systemClock.now() });
@@ -152,30 +164,45 @@ export function defineAdminMutation<TBody, TResponse>(
       const reason = adminMutationReason(declaration.reason, body);
       const actor = ctx.principal ?? "";
 
-      const outcome = await withTransaction(async (session) => {
-        const result = await declaration.mutate({ session, body, reason, actor });
-        const target = result.target ?? declaration.target?.({ body });
-        if (target === undefined) {
-          throw appError("internal_error", {
-            message: "An admin mutation must name the audit target.",
+      const run = (): Promise<{
+        body: TResponse;
+        target: AdminMutationTarget;
+        status: number | undefined;
+        action: `admin.${string}`;
+      }> =>
+        withTransaction(async (session) => {
+          const result = await declaration.mutate({
+            session,
+            body,
+            reason,
+            actor,
+            request: ctx.request,
           });
-        }
+          const target = result.target ?? declaration.target?.({ body });
+          if (target === undefined) {
+            throw appError("internal_error", {
+              message: "An admin mutation must name the audit target.",
+            });
+          }
+          const action = result.action ?? declaration.action;
 
-        await writeAuditLog(session, {
-          actor: adminAuditActor(ctx.request.headers, actor),
-          action: declaration.action,
-          target,
-          before: redactAuditSnapshot(result.before),
-          after: redactAuditSnapshot(result.after),
-          ...(reason === null ? {} : { reason }),
+          await writeAuditLog(session, {
+            actor: adminAuditActor(ctx.request.headers, actor),
+            action,
+            target,
+            before: redactAuditSnapshot(result.before),
+            after: redactAuditSnapshot(result.after),
+            ...(reason === null ? {} : { reason }),
+          });
+
+          return { body: result.body, target, status: result.status, action };
         });
 
-        return { body: result.body, target, status: result.status };
-      });
+      const outcome = declaration.serialise === true ? await withAdminRosterLock(run) : await run();
 
       requestLogger(ctx.request, { route: declaration.route }).info("admin mutation", {
         event: "admin.mutation",
-        action: declaration.action,
+        action: outcome.action,
         targetKind: outcome.target.kind,
         targetId: outcome.target.id,
       });

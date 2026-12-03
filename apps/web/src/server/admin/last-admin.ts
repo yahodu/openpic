@@ -75,3 +75,25 @@ export async function assertLastAdminTransition(
     throw appError("last_admin");
   }
 }
+
+/** The tail of the roster-transition queue; each transition waits for it. */
+let rosterQueue: Promise<unknown> = Promise.resolve();
+
+/**
+ * Serialise a roster transition (guard read + write) with every other one.
+ *
+ * MongoDB's snapshot isolation cannot make the guard-then-write pair serial: two
+ * transactions may each read "2 active admins" and each write a different
+ * profile, committing both and leaving zero (write skew, ADR-1007 §D9). The
+ * active-admin roster is a handful of documents and transitions are rare, so one
+ * process-wide queue is the smallest correct fix — the second transition reads
+ * the first one's commit.
+ *
+ * @param transition - The guard and write, run while no other transition runs.
+ * @returns Whatever `transition` resolved to.
+ */
+export function withAdminRosterLock<T>(transition: () => Promise<T>): Promise<T> {
+  const run = rosterQueue.then(transition, transition);
+  rosterQueue = run.catch(() => undefined);
+  return run;
+}
