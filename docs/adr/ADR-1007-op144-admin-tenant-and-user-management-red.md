@@ -185,9 +185,10 @@ value and the label sweep no longer borrows the `I7:` prefix. Re-measured:
 - **Satisfiability probe** (throwaway `node` script over the pinned field pairs):
   `q=.*` → `[]`; `q=.s` → `["Dot.Star Studio"]` / `["Dot.Star Admin"]`;
   `q=sTaR` → the seeded name; slug-only `q=sTaR` → `[]` on the arm's seeds;
-  `q=asha` → `["Asha Rao"]`; unescaped `.*` → all four tenants; unescaped `.s`
-  → two users where the pin expects one; a prefix-only user search → `[]` for
-  `q=.s`.
+  `q=asha` → `["Asha Rao"]`; unescaped `.*` → all four tenants. The shipped user
+  member arm holds a **single** row, where escaped and unescaped `.s` agree; on
+  the user side it is the neighbouring `q=.*` → `[]` assertion that carries the
+  escaping half. A prefix-only user search → `[]` for `q=.s`.
 - Near-fix unit stubs (unescaped builder, no terminal rule): `12 failed | 24
 passed (36)` — the escaping arms, the reworked independent-build arm and both
   `closed → …` refusals.
@@ -242,3 +243,43 @@ sweep). No test file edits any production file.
 - The shared ledger `docs/adr/README.md` is the hotspot: this row, the
   `1007 → 1008` cell bump and the lane note merge as a union with whatever
   sibling lane lands first.
+
+## Sign-off (GREEN, card `t_454b7868`)
+
+The pins are satisfied by eight route modules plus the two pure modules; the
+five spec files are byte-identical to the RED head (`fba20fad`).
+
+- **The label is one stage.** `adminAuthStage` is exported from
+  `define-admin-mutation` and reused by every read route, so the `admin` label,
+  the 2FA gate and the `admin.denied` warn line are never re-implemented per
+  route.
+- **Two additive wrapper facts the `/{id}` routes need.** `AdminMutationInput`
+  carries the inbound `request` (the pipeline maps the template but does not
+  surface the match), and `AdminMutationOutcome.action` lets one PATCH write the
+  finer verb — `admin.tenant.status_changed` vs `admin.tenant.updated`,
+  `admin.user.role_changed` vs `admin.user.updated`.
+- **Serialisation spans the commit, so it cannot live inside `mutate`.**
+  `serialise: true` wraps the whole `withTransaction` (guard read, write and
+  commit) in `withAdminRosterLock` — one process-wide promise queue in
+  `last-admin.ts`. A lock acquired inside `mutate` would release before the
+  commit and still permit the write skew D9 describes.
+- **Ban and unban write through `platformRepo`.** As D7 measured, Better Auth's
+  `banUser` cannot satisfy the pin: it deletes the target's sessions and refuses
+  a self-target.
+- **The audited detail read writes its own row.** `GET /admin/users/{id}` inserts
+  one `user.contact.viewed` row per view inside a `withTransaction`, with empty
+  `before`/`after` snapshots, so the contact is disclosed but never stored.
+- **Union widenings, no behaviour change.** `AuditTargetKind` and
+  `AdminMutationTarget.kind` gain `tenant`; `AuditLogAction` gains
+  `user.contact.viewed`.
+- **Data access.** The admin reads go through `platformRepo` (the sanctioned
+  unscoped door) from modules under `server/admin/`; the tenant-scoped
+  repository is untouched, and projections live in `server/admin/*-dto.ts` so no
+  route builds a filter of its own for the two list projections.
+- **Registration and OpenAPI.** Eight route entries (`auth: admin`, rate class
+  `admin`, section `§9.2`) and the regenerated `docs/openapi.json`.
+
+Measured at the GREEN head: focused unit `36 passed (36)`; focused integration
+`17 + 14 + 14` (`admin-tenant-management`, `admin-user-management`,
+`admin-user-guards`), I8 included; full unit `229 passed (229)` files,
+`4139 passed | 3 skipped`.

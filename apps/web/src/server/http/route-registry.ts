@@ -183,6 +183,20 @@ export const ROUTE_REGISTRY: readonly RouteRegistration[] = [
   // `admin-route-conformance.test.ts` holds every later admin route to the same
   // `admin` label, `admin` rate class and §9.x section.
   entry("/api/v1/admin/invitations", ["POST"], "admin", "admin", "required", "§9.2", true),
+  entry("/api/v1/admin/tenants", ["GET"], "admin", "admin", "none", "§9.2", false),
+  entry(
+    "/api/v1/admin/tenants/:tenantId",
+    ["GET", "PATCH"],
+    "admin",
+    "admin",
+    "none",
+    "§9.2",
+    true
+  ),
+  entry("/api/v1/admin/users", ["GET"], "admin", "admin", "none", "§9.2", false),
+  entry("/api/v1/admin/users/:userId", ["GET", "PATCH"], "admin", "admin", "none", "§9.2", true),
+  entry("/api/v1/admin/users/:userId/ban", ["POST"], "admin", "admin", "none", "§9.2", true),
+  entry("/api/v1/admin/users/:userId/unban", ["POST"], "admin", "admin", "none", "§9.2", true),
   entry("/api/v1/echo", ["POST"], "optional", "write.normal", "optional", "§4.2", true),
   entry(
     "/api/v1/events/:eventId/access-links/:slug/qr",
