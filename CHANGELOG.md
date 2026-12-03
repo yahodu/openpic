@@ -1,3 +1,9 @@
+## [1.96.0](https://github.com/yahodu/openpic-webapp/compare/v1.95.3...v1.96.0) (2026-12-03)
+
+### Features
+
+- **admin:** OP-143 add the admin guard, audit writer and platform-admin invitations ([#1060](https://github.com/yahodu/openpic-webapp/issues/1060)) ([51e4090](https://github.com/yahodu/openpic-webapp/commit/51e40903cc66fb365830b2fb8b8c83961cba37a2))
+
 ## [1.95.3](https://github.com/yahodu/openpic-webapp/compare/v1.95.2...v1.95.3) (2026-12-03)
 
 ### Bug Fixes
