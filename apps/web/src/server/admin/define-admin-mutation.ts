@@ -39,7 +39,7 @@ import { validateAdminReason } from "./reason";
 
 /** The audit target an admin mutation names; the invitation id, never an invitee. */
 export interface AdminMutationTarget {
-  readonly kind: "user" | "subscription" | "invitation" | "tenant";
+  readonly kind: "user" | "subscription" | "invitation" | "tenant" | "plan";
   readonly id: string;
 }
 
