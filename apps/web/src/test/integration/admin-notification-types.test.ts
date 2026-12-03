@@ -71,8 +71,9 @@ import { expectContractResponse } from "../helpers/contract-response";
  * "Estimated recipients" is estimated from the **dispatch ledger**: one row per
  * recipient per channel, which is exactly what the fan-out writes. Skip rows
  * are counted with the rest — the routing editor asks how much traffic a type
- * carries, and a skip is still a decision the type made — so no case seeds a
- * `skipped` row and that rule stays unpinned. The window is `${now - 30d, now}`.
+ * carries, and a skip is still a decision the type made — and the round-1
+ * follow-up pins that with one `skipped` row inside the window plus one older
+ * than it. The window is `${now - 30d, now}`.
  */
 
 /** A stored routing document as these cases write and read it. */
@@ -617,5 +618,147 @@ describe("I3: the impact read is measured from the dispatch ledger (§9.4)", () 
     expect(response.status).toBe(404);
     expectContractResponse(response, await response.clone().json());
     expect((await errorOf(response)).code).toBe("not_found");
+  });
+});
+
+/**
+ * Round-1 review follow-up (OP-146, `t_7de50688` items A and C).
+ *
+ * §9.1 is explicit: "Auth `admin` (platform role **and** 2FA) on every route, no
+ * exceptions." The PATCH arms above cover one of the three routing handlers;
+ * the two reads the console opens with were unpinned, so an unguarded catalogue
+ * or impact read would ship green. `GET /admin/transport/health` is the same
+ * class of leak one spec over — it names the configured adapter and the drift
+ * problems — so its arms live beside the route they guard
+ * (`admin-transport-health.test.ts`).
+ *
+ * The impact read's `skipped` arm closes the one rule ADR-1010 §"Assumptions"
+ * recorded but left unseeded: a skip is still a routing decision, so it counts
+ * in `dispatchCount` (and therefore in `perDay`) exactly like a send, while a
+ * row outside the window does not.
+ */
+
+/** One `skipped` dispatch-ledger row this follow-up seeds. */
+interface SkippedDispatchSeed {
+  readonly typeKey: string;
+  readonly channel: string;
+  readonly daysAgo: number;
+}
+
+/**
+ * Seed `skipped` dispatch-ledger rows relative to now.
+ *
+ * The row shape is the one the fan-out writes when a preference or a quiet
+ * hour suppresses a send; only `status`/`skipReason` differ from
+ * {@link seedDispatches}.
+ *
+ * @param seeds - One row per skipped dispatch.
+ */
+async function seedSkippedDispatches(seeds: readonly SkippedDispatchSeed[]): Promise<void> {
+  const now = Date.now();
+  await app.db.collection(COLLECTIONS.dispatches).insertMany(
+    seeds.map((seed) => ({
+      userId: new ObjectId(),
+      tenantId: null,
+      eventId: null,
+      typeKey: seed.typeKey,
+      channelGroup: seed.channel === "email" ? "email" : "in_app",
+      channel: seed.channel,
+      status: "skipped",
+      skipReason: "quiet_hours",
+      until: null,
+      subject: null,
+      body: null,
+      contactHash: null,
+      templateVersion: 1,
+      dedupeKey: null,
+      providerRef: null,
+      attempts: 0,
+      lastError: null,
+      queuedAt: new Date(now - seed.daysAgo * 24 * 60 * 60 * 1000),
+      sentAt: null,
+      deliveredAt: null,
+      failedAt: null,
+      notificationId: null,
+      expireAt: new Date(now + 30 * 24 * 60 * 60 * 1000),
+    }))
+  );
+}
+
+describe("the admin label on the routing reads (§9.1)", () => {
+  it("I1: refuses an unauthenticated catalogue GET with 401 authentication_required", async () => {
+    const response = await listTypes(
+      adminRequest("/api/v1/admin/notification-types", { method: "GET" })
+    );
+
+    expect(response.status).toBe(401);
+    expectContractResponse(response, await response.clone().json());
+    expect((await errorOf(response)).code).toBe("authentication_required");
+  });
+
+  it("I1: refuses a signed-in non-admin's catalogue GET with 403 forbidden naming the required role", async () => {
+    const client = await app.signIn(makeIdentity("op146-types-catalogue-client"));
+
+    const response = await listTypes(
+      adminRequest("/api/v1/admin/notification-types", { method: "GET", cookie: client.cookie })
+    );
+
+    expect(response.status).toBe(403);
+    expectContractResponse(response, await response.clone().json());
+    const error = await errorOf(response);
+    expect(error.code).toBe("forbidden");
+    expect(error.details?.requiredRole).toBe("admin");
+  });
+
+  it("I1: refuses an unauthenticated impact GET with 401 authentication_required", async () => {
+    const response = await typeImpact(
+      adminRequest(`/api/v1/admin/notification-types/${MATCHES}/impact`, { method: "GET" })
+    );
+
+    expect(response.status).toBe(401);
+    expectContractResponse(response, await response.clone().json());
+    expect((await errorOf(response)).code).toBe("authentication_required");
+  });
+
+  it("I1: refuses a signed-in non-admin's impact GET with 403 forbidden naming the required role", async () => {
+    const client = await app.signIn(makeIdentity("op146-types-impact-client"));
+
+    const response = await typeImpact(
+      adminRequest(`/api/v1/admin/notification-types/${MATCHES}/impact`, {
+        method: "GET",
+        cookie: client.cookie,
+      })
+    );
+
+    expect(response.status).toBe(403);
+    expectContractResponse(response, await response.clone().json());
+    const error = await errorOf(response);
+    expect(error.code).toBe("forbidden");
+    expect(error.details?.requiredRole).toBe("admin");
+  });
+});
+
+describe("the impact read counts a skipped dispatch (§9.4)", () => {
+  it("I3: counts a `skipped` row inside the window and drops one older than it", async () => {
+    // One skip inside the 30-day window and one 40 days old; the type carries
+    // no send, so the only number the read can answer is the skip itself.
+    await seedSkippedDispatches([
+      { typeKey: NEW_DEVICE, channel: "email", daysAgo: 1 },
+      { typeKey: NEW_DEVICE, channel: "email", daysAgo: 40 },
+    ]);
+    const admin = await signInPlatformAdmin(app, "op146-types-impact-skipped");
+
+    const response = await typeImpact(
+      adminRequest(`/api/v1/admin/notification-types/${NEW_DEVICE}/impact`, {
+        method: "GET",
+        cookie: admin.cookie,
+      })
+    );
+    const body = (await response.clone().json()) as ImpactBody;
+
+    expect(response.status).toBe(200);
+    expectContractResponse(response, body);
+    expect(body.channels).toEqual([{ channel: "email", dispatchCount: 1, perDay: 0.03 }]);
+    expect(body.overrideUserCount).toBe(0);
   });
 });

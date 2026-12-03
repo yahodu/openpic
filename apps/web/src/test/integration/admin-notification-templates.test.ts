@@ -4,6 +4,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { PATCH as patchTemplate } from "@/app/api/v1/admin/notification-templates/[templateId]/route";
 import { POST as previewTemplate } from "@/app/api/v1/admin/notification-templates/[templateId]/preview/route";
 import { POST as testSendTemplate } from "@/app/api/v1/admin/notification-templates/[templateId]/test-send/route";
+import {
+  GET as listTemplates,
+  POST as createTemplate,
+} from "@/app/api/v1/admin/notification-templates/route";
 import { COLLECTIONS } from "@/server/db/collections";
 import { contactHashOf } from "@/server/notifications/contact-hash";
 import { SEED_NOTIFICATION_TYPES } from "@/server/notifications/notification-types.values";
@@ -113,6 +117,7 @@ interface ErrorBody {
       readonly fields?: string[];
       readonly missing?: string[];
       readonly unused?: string[];
+      readonly requiredRole?: string;
     };
   };
 }
@@ -434,5 +439,406 @@ describe("I5: a test send reaches the acting admin and nobody else (§9.4)", () 
     // as the address itself (§19.5).
     expect(row.contactHash).toBe(contactHashOf(admin.identity.email));
     expect(row.providerRef?.messageId).toMatch(/^memory-\d+$/);
+  });
+});
+
+/**
+ * Round-1 review follow-up (OP-146, `t_7de50688` items A, B, D and E).
+ *
+ * Four gaps the round-1 review found in this pack, pinned additively:
+ *
+ *   - **A — the actions are admin-only.** §9.1: "Auth `admin` (platform role
+ *     **and** 2FA) on every route, no exceptions." The preview and the test
+ *     send were only ever exercised as a platform admin, so an unguarded action
+ *     shipped green.
+ *   - **B — the collection exists.** §9.4 names
+ *     `GET /admin/notification-templates?typeKey=&channel=&locale=` and a
+ *     `POST` on the same path; without a case the console could not discover or
+ *     add copy, and nothing would notice a missing route.
+ *   - **D — a missing template is 404.** The PATCH arm above pins the unknown-id
+ *     `404`; the two actions read `{templateId}` the same way, so the same
+ *     well-formed-but-absent and malformed-segment pair applies.
+ *   - **E — one `If-Match` admits one writer.** §0.10: two concurrent writes
+ *     carrying the same version ETag must resolve to one `200` and one `412`,
+ *     never two `200`s that both bump the version to `3`.
+ *
+ * ## The `POST`-create decision (recorded in ADR-1010, round-1 section)
+ *
+ * §9.4's "**`If-Match` required.**" sits on the row
+ * `POST` / `PATCH /admin/notification-templates/{id}` — a versioned write
+ * against an existing row. A `POST` on the **collection** addresses no version,
+ * so no case sends `If-Match` and the create must answer `201` without one; the
+ * very next write (the PATCH) is the versioned one and pins `428`/`412` above.
+ */
+
+/** The canonical collection envelope (§9.4). */
+interface ListBody {
+  readonly data: ReadonlyArray<Record<string, unknown>>;
+}
+
+/** A user id no template action can match; a refused request never reads it. */
+const OTHER_USER_ID = "64b1a00000000000000000aa";
+
+/** A create body whose copy and declarations agree. */
+function templateCreate(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    typeKey: "account.welcome",
+    channel: "email",
+    locale: "en-IN",
+    subjectTemplate: "Welcome, {{firstName}}",
+    bodyTemplate: "Your account is ready.",
+    variables: ["firstName"],
+    reason: "add the welcome email copy",
+    ...overrides,
+  };
+}
+
+/** The stable identity of a listed template row: type key, channel and locale. */
+function rowIdentity(row: Record<string, unknown>): string {
+  return `${String(row.typeKey)}|${String(row.channel)}|${String(row.locale)}`;
+}
+
+describe("the admin label on the template actions (§9.1)", () => {
+  it("I4: refuses an unauthenticated preview with 401 authentication_required", async () => {
+    const response = await previewTemplate(
+      adminRequest(
+        `/api/v1/admin/notification-templates/${MATCHES_TEMPLATE_ID.toHexString()}/preview`,
+        {
+          method: "POST",
+          body: { sampleData: { firstName: "Ada", eventName: "Gala" }, locale: "en-IN" },
+        }
+      )
+    );
+
+    expect(response.status).toBe(401);
+    expectContractResponse(response, await response.clone().json());
+    expect((await errorOf(response)).code).toBe("authentication_required");
+  });
+
+  it("I4: refuses a signed-in non-admin's preview with 403 forbidden naming the required role", async () => {
+    const client = await app.signIn(makeIdentity("op146-tpl-preview-client"));
+
+    const response = await previewTemplate(
+      adminRequest(
+        `/api/v1/admin/notification-templates/${MATCHES_TEMPLATE_ID.toHexString()}/preview`,
+        {
+          method: "POST",
+          cookie: client.cookie,
+          body: { sampleData: { firstName: "Ada", eventName: "Gala" }, locale: "en-IN" },
+        }
+      )
+    );
+
+    expect(response.status).toBe(403);
+    expectContractResponse(response, await response.clone().json());
+    const error = await errorOf(response);
+    expect(error.code).toBe("forbidden");
+    expect(error.details?.requiredRole).toBe("admin");
+  });
+
+  it("I5: refuses an unauthenticated test send with 401 authentication_required", async () => {
+    const response = await testSendTemplate(
+      adminRequest(
+        `/api/v1/admin/notification-templates/${WELCOME_TEMPLATE_ID.toHexString()}/test-send`,
+        { method: "POST", body: { toUserId: OTHER_USER_ID } }
+      )
+    );
+
+    expect(response.status).toBe(401);
+    expectContractResponse(response, await response.clone().json());
+    expect((await errorOf(response)).code).toBe("authentication_required");
+  });
+
+  it("I5: refuses a signed-in non-admin's test send with 403 forbidden naming the required role", async () => {
+    const client = await app.signIn(makeIdentity("op146-tpl-test-send-client"));
+
+    const response = await testSendTemplate(
+      adminRequest(
+        `/api/v1/admin/notification-templates/${WELCOME_TEMPLATE_ID.toHexString()}/test-send`,
+        { method: "POST", cookie: client.cookie, body: { toUserId: client.userId.toHexString() } }
+      )
+    );
+
+    expect(response.status).toBe(403);
+    expectContractResponse(response, await response.clone().json());
+    const error = await errorOf(response);
+    expect(error.code).toBe("forbidden");
+    expect(error.details?.requiredRole).toBe("admin");
+  });
+});
+
+describe("the template collection (§9.4)", () => {
+  it("I4: lists every stored template at 200 without `_id`", async () => {
+    const admin = await signInPlatformAdmin(app, "op146-tpl-list-all");
+
+    const response = await listTemplates(
+      adminRequest("/api/v1/admin/notification-templates", {
+        method: "GET",
+        cookie: admin.cookie,
+      })
+    );
+    const body = (await response.clone().json()) as ListBody;
+
+    expect(response.status).toBe(200);
+    expectContractResponse(response, body);
+    expect(body.data.map((row) => rowIdentity(row)).sort()).toEqual([
+      "account.welcome|email|en-IN",
+      "attendee.matches.new|email|en-IN",
+    ]);
+  });
+
+  it("I4: applies the typeKey, channel and locale filters when they are present", async () => {
+    // Two extra rows so every filter has something to exclude: the same type
+    // over `sms`, and another locale for the same type and channel.
+    await app.db.collection(COLLECTIONS.notificationTemplates).insertMany([
+      {
+        _id: new ObjectId("64b1a0000000000000000011"),
+        typeKey: "attendee.matches.new",
+        channel: "sms",
+        locale: "en-IN",
+        subjectTemplate: "New matches",
+        bodyTemplate: "{{eventName}} has new matches for you.",
+        variables: ["eventName"],
+        providerRefs: { whatsappTemplateName: null },
+        version: 1,
+        active: true,
+      },
+      {
+        _id: new ObjectId("64b1a0000000000000000012"),
+        typeKey: "account.welcome",
+        channel: "email",
+        locale: "fr-FR",
+        subjectTemplate: "Bienvenue",
+        bodyTemplate: "Votre compte est pret.",
+        variables: [],
+        providerRefs: { whatsappTemplateName: null },
+        version: 1,
+        active: true,
+      },
+    ]);
+    const admin = await signInPlatformAdmin(app, "op146-tpl-list-filters");
+
+    const byTypeKey = await listTemplates(
+      adminRequest("/api/v1/admin/notification-templates?typeKey=account.welcome", {
+        method: "GET",
+        cookie: admin.cookie,
+      })
+    );
+    const byChannel = await listTemplates(
+      adminRequest("/api/v1/admin/notification-templates?channel=sms", {
+        method: "GET",
+        cookie: admin.cookie,
+      })
+    );
+    const byLocale = await listTemplates(
+      adminRequest("/api/v1/admin/notification-templates?locale=fr-FR", {
+        method: "GET",
+        cookie: admin.cookie,
+      })
+    );
+    const combined = await listTemplates(
+      adminRequest(
+        "/api/v1/admin/notification-templates?typeKey=attendee.matches.new&channel=sms&locale=en-IN",
+        { method: "GET", cookie: admin.cookie }
+      )
+    );
+
+    const typeKeyBody = (await byTypeKey.clone().json()) as ListBody;
+    const channelBody = (await byChannel.clone().json()) as ListBody;
+    const localeBody = (await byLocale.clone().json()) as ListBody;
+    const combinedBody = (await combined.clone().json()) as ListBody;
+
+    expect(byTypeKey.status).toBe(200);
+    expect(byChannel.status).toBe(200);
+    expect(byLocale.status).toBe(200);
+    expect(combined.status).toBe(200);
+    expectContractResponse(byTypeKey, typeKeyBody);
+    expectContractResponse(byChannel, channelBody);
+    expectContractResponse(byLocale, localeBody);
+    expectContractResponse(combined, combinedBody);
+
+    expect(typeKeyBody.data.map((row) => rowIdentity(row)).sort()).toEqual([
+      "account.welcome|email|en-IN",
+      "account.welcome|email|fr-FR",
+    ]);
+    expect(channelBody.data.map((row) => rowIdentity(row))).toEqual([
+      "attendee.matches.new|sms|en-IN",
+    ]);
+    expect(localeBody.data.map((row) => rowIdentity(row))).toEqual(["account.welcome|email|fr-FR"]);
+    expect(combinedBody.data.map((row) => rowIdentity(row))).toEqual([
+      "attendee.matches.new|sms|en-IN",
+    ]);
+  });
+
+  it("I4: creates a template at 201 with `Location`, version 1 and one audit row", async () => {
+    // The create is the only row for this type, so a second one would be visible.
+    await app.db
+      .collection(COLLECTIONS.notificationTemplates)
+      .deleteMany({ typeKey: "account.welcome" });
+    const admin = await signInPlatformAdmin(app, "op146-tpl-create");
+
+    const response = await createTemplate(
+      adminRequest("/api/v1/admin/notification-templates", {
+        method: "POST",
+        cookie: admin.cookie,
+        body: templateCreate(),
+      })
+    );
+    const body = (await response.clone().json()) as StoredTemplate;
+
+    expect(response.status).toBe(201);
+    expectContractResponse(response, body);
+    expect(body).toMatchObject({
+      typeKey: "account.welcome",
+      channel: "email",
+      locale: "en-IN",
+      subjectTemplate: "Welcome, {{firstName}}",
+      bodyTemplate: "Your account is ready.",
+      variables: ["firstName"],
+      version: 1,
+      active: true,
+    });
+
+    const stored = await app.db
+      .collection<StoredTemplate>(COLLECTIONS.notificationTemplates)
+      .findOne({ typeKey: "account.welcome" });
+    expect(stored).toMatchObject({ version: 1, active: true });
+    const storedId = String(stored?._id);
+    expect(storedId).toMatch(/^[0-9a-f]{24}$/);
+
+    // §0.7: a `201` carries `Location` naming the created resource.
+    expect(response.headers.get("location")).toBe(
+      `/api/v1/admin/notification-templates/${storedId}`
+    );
+
+    // §9.1: every admin `POST` writes one `auditLogs` row.
+    expect(await app.db.collection(COLLECTIONS.auditLogs).countDocuments({})).toBe(1);
+  });
+
+  it("I4: refuses a create whose `variables` disagree with the copy with 422 template_variable_mismatch", async () => {
+    const admin = await signInPlatformAdmin(app, "op146-tpl-create-mismatch");
+
+    const response = await createTemplate(
+      adminRequest("/api/v1/admin/notification-templates", {
+        method: "POST",
+        cookie: admin.cookie,
+        body: templateCreate({
+          bodyTemplate: "{{eventName}} starts in {{minutes}} minutes.",
+          variables: ["firstName", "eventName", "matchUrl"],
+        }),
+      })
+    );
+
+    expect(response.status).toBe(422);
+    expectContractResponse(response, await response.clone().json());
+    const error = await errorOf(response);
+    expect(error.code).toBe("template_variable_mismatch");
+    expect(error.details?.missing).toEqual(["minutes"]);
+    expect(error.details?.unused).toEqual(["matchUrl"]);
+
+    // A refused create writes neither the row nor an audit row.
+    expect(await app.db.collection(COLLECTIONS.notificationTemplates).countDocuments({})).toBe(2);
+    expect(await app.db.collection(COLLECTIONS.auditLogs).countDocuments({})).toBe(0);
+  });
+});
+
+describe("the template actions answer 404 for an id no template carries (§9.4)", () => {
+  it("I4: answers 404 not_found for a preview of a well-formed id with no row", async () => {
+    const admin = await signInPlatformAdmin(app, "op146-tpl-preview-missing");
+
+    const response = await previewTemplate(
+      adminRequest("/api/v1/admin/notification-templates/64b1a00000000000000000ff/preview", {
+        method: "POST",
+        cookie: admin.cookie,
+        body: { sampleData: {}, locale: "en-IN" },
+      })
+    );
+
+    expect(response.status).toBe(404);
+    expectContractResponse(response, await response.clone().json());
+    expect((await errorOf(response)).code).toBe("not_found");
+  });
+
+  it("I4: answers 404 not_found for a preview of a malformed id segment", async () => {
+    const admin = await signInPlatformAdmin(app, "op146-tpl-preview-malformed");
+
+    const response = await previewTemplate(
+      adminRequest("/api/v1/admin/notification-templates/not-a-template-id/preview", {
+        method: "POST",
+        cookie: admin.cookie,
+        body: { sampleData: {}, locale: "en-IN" },
+      })
+    );
+
+    expect(response.status).toBe(404);
+    expectContractResponse(response, await response.clone().json());
+    expect((await errorOf(response)).code).toBe("not_found");
+  });
+
+  it("I5: answers 404 not_found for a test send to a well-formed id with no row", async () => {
+    const admin = await signInPlatformAdmin(app, "op146-tpl-test-send-missing");
+
+    const response = await testSendTemplate(
+      adminRequest("/api/v1/admin/notification-templates/64b1a00000000000000000ff/test-send", {
+        method: "POST",
+        cookie: admin.cookie,
+        body: { toUserId: admin.userId.toHexString() },
+      })
+    );
+
+    expect(response.status).toBe(404);
+    expectContractResponse(response, await response.clone().json());
+    expect((await errorOf(response)).code).toBe("not_found");
+  });
+
+  it("I5: answers 404 not_found for a test send to a malformed id segment", async () => {
+    const admin = await signInPlatformAdmin(app, "op146-tpl-test-send-malformed");
+
+    const response = await testSendTemplate(
+      adminRequest("/api/v1/admin/notification-templates/not-a-template-id/test-send", {
+        method: "POST",
+        cookie: admin.cookie,
+        body: { toUserId: admin.userId.toHexString() },
+      })
+    );
+
+    expect(response.status).toBe(404);
+    expectContractResponse(response, await response.clone().json());
+    expect((await errorOf(response)).code).toBe("not_found");
+  });
+});
+
+describe("one `If-Match` admits one template writer (§0.10/§9.4)", () => {
+  it("I4: answers one 200 and one 412 etag_mismatch, leaving the stored version at 2", async () => {
+    const admin = await signInPlatformAdmin(app, "op146-tpl-concurrent");
+    const body = {
+      reason: "reword the greeting",
+      subjectTemplate: "Hello {{firstName}}",
+      bodyTemplate: "{{eventName}} has new matches for you.",
+      variables: ["firstName", "eventName"],
+    };
+
+    const responses = await Promise.all([
+      patchTemplate(templatePatch(admin, body, { ifMatch: '"1"' })),
+      patchTemplate(templatePatch(admin, body, { ifMatch: '"1"' })),
+    ]);
+    const first = responses[0];
+    const second = responses[1];
+    if (first === undefined || second === undefined) {
+      throw new Error("expected two concurrent PATCH responses");
+    }
+
+    expect([first.status, second.status].sort()).toEqual([200, 412]);
+    const firstBody: unknown = await first.clone().json();
+    const secondBody: unknown = await second.clone().json();
+    expectContractResponse(first, firstBody);
+    expectContractResponse(second, secondBody);
+
+    const refused = (first.status === 412 ? firstBody : secondBody) as ErrorBody;
+    expect(refused.error.code).toBe("etag_mismatch");
+
+    // One accepted write: the version moved by exactly one, not two.
+    expect((await storedTemplate("attendee.matches.new"))?.version).toBe(2);
+    expect(await app.db.collection(COLLECTIONS.auditLogs).countDocuments({})).toBe(1);
   });
 });

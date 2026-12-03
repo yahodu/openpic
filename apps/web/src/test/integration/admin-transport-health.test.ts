@@ -9,7 +9,7 @@ import {
   makeTransportWorkflowList,
 } from "@/test/factories/transport";
 
-import { startTestApp, type TestApp } from "../helpers/authed-app";
+import { makeIdentity, startTestApp, type TestApp } from "../helpers/authed-app";
 import { adminRequest, signInPlatformAdmin } from "../helpers/admin-session";
 import { expectContractResponse } from "../helpers/contract-response";
 
@@ -181,5 +181,54 @@ describe("I6: transport health reports the drift assertion from the Novu workflo
     expect(body.drift.ok).toBe(false);
     expect(body.drift.problems).toHaveLength(1);
     expect(body.drift.problems.join("\n")).toContain("transport-email");
+  });
+});
+
+/**
+ * Round-1 review follow-up (OP-146, `t_7de50688` item A).
+ *
+ * §9.1: "Auth `admin` (platform role **and** 2FA) on every route, no
+ * exceptions." This route publishes the configured adapter and the Novu drift
+ * problem list, so an unguarded read is a configuration leak; the drift arms
+ * above only ever ran as a platform admin.
+ */
+
+/** The §0.6 failure envelope, as these cases read it. */
+interface ErrorBody {
+  readonly error: {
+    readonly code: string;
+    readonly details?: { readonly requiredRole?: string };
+  };
+}
+
+/** The refusal a response carried. */
+async function errorOf(response: Response): Promise<ErrorBody["error"]> {
+  const payload = (await response.json()) as ErrorBody;
+  return payload.error;
+}
+
+describe("the admin label on the transport health read (§9.1)", () => {
+  it("I6: refuses an unauthenticated read with 401 authentication_required", async () => {
+    const response = await transportHealth(
+      adminRequest("/api/v1/admin/transport/health", { method: "GET" })
+    );
+
+    expect(response.status).toBe(401);
+    expectContractResponse(response, await response.clone().json());
+    expect((await errorOf(response)).code).toBe("authentication_required");
+  });
+
+  it("I6: refuses a signed-in non-admin with 403 forbidden naming the required role", async () => {
+    const client = await app.signIn(makeIdentity("op146-transport-client"));
+
+    const response = await transportHealth(
+      adminRequest("/api/v1/admin/transport/health", { method: "GET", cookie: client.cookie })
+    );
+
+    expect(response.status).toBe(403);
+    expectContractResponse(response, await response.clone().json());
+    const error = await errorOf(response);
+    expect(error.code).toBe("forbidden");
+    expect(error.details?.requiredRole).toBe("admin");
   });
 });

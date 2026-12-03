@@ -22,6 +22,7 @@
   `apps/web/src/app/api/v1/admin/notification-templates/[templateId]/route.ts`,
   `apps/web/src/app/api/v1/admin/notification-templates/[templateId]/preview/route.ts`,
   `apps/web/src/app/api/v1/admin/notification-templates/[templateId]/test-send/route.ts`,
+  `apps/web/src/app/api/v1/admin/notification-templates/route.ts`,
   `apps/web/src/app/api/v1/admin/transport/health/route.ts`
 
 ## Context
@@ -235,3 +236,81 @@ capturing the header at MSW.
 - Drift is now a reported fact on an admin read; a later "fail the route on
   drift" simplification reds immediately, and that is deliberate — the CI script
   is the gate.
+
+## Round-1 review follow-up pins (card `t_7de50688`)
+
+The round-1 review of PR #1075 approved the pack and routed four coverage gaps
+here. They are **additive**: no existing case, helper or factory was re-opened,
+and no assertion was loosened. This section supersedes one Consequences bullet —
+the one that recorded `POST`/`GET /admin/notification-templates` as unpinned.
+
+**A — the admin label on the five unpinned handlers.** §9.1 says "Auth `admin`
+(platform role **and** 2FA) on every route, no exceptions", and only the routing
+`PATCH` carried guard arms. Ten new cases cover `GET
+/admin/notification-types`, `GET /admin/notification-types/{typeKey}/impact`,
+`GET /admin/transport/health`, `POST …/{templateId}/preview` and `POST
+…/{templateId}/test-send`: each refuses an anonymous request with `401
+authentication_required` and a signed-in non-admin with `403 forbidden`
+(`details.requiredRole: "admin"`). `GET /admin/transport/health` is the reason
+this is a security item and not a completeness one: it publishes the configured
+adapter and the Novu drift problem list, so an unguarded read is a configuration
+leak the suite could not see.
+
+**B — the template collection.** Four cases: an unfiltered `GET` over the stored
+rows, one case applying `typeKey`, `channel`, `locale` and all three together
+(each filter needing a row it must exclude), a `POST` create answering `201` with
+`Location`, the echoed row at `version: 1`, `active` defaulted `true` and exactly
+one `audit_logs` row, and a create whose `variables` disagree with the copy
+answering `422 template_variable_mismatch` with `details {missing, unused}` and
+writing neither a row nor an audit row. §9.4's "no `_id`" rule needs no separate
+assertion: the shared `expectContractResponse` scan reads the body and `_id` is
+in the always-forbidden set.
+
+**Decision — a `POST` on the collection carries no `If-Match`.** §9.4's "If-Match
+required" sits on the row `POST`/`PATCH /admin/notification-templates/{id}`: a
+versioned write against an existing row. A collection `POST` addresses no version,
+so the create case sends no header and requires `201`; the next write — the
+`PATCH` — is the versioned one and keeps its `428`/`412` arms. Read this as the
+contract's reading of its own table, not as a waived requirement: a GREEN that
+made creation conditional on a version would be refused by the create pin.
+
+**C — the impact read counts `skipped` rows.** The assumption above said skips
+are counted and nothing seeded one. One case now seeds one `skipped` row inside
+the 30-day window and one 40 days old for a type the ledger otherwise never
+carried: `dispatchCount` is `1` and `perDay` is `0.03`, so both halves of the rule
+are pinned and the out-of-window row is provably excluded.
+
+**D — `404` for the two template actions.** Four cases mirror the PATCH arm: a
+well-formed 24-hex `{templateId}` with no row and a malformed segment, for
+`preview` and for `test-send`, each answering `404 not_found` in the §0.6
+envelope.
+
+**E — one `If-Match` admits one writer.** Two PATCHes fired together with the
+same `If-Match: "1"` must answer exactly one `200` and one `412
+etag_mismatch`, and the stored `version` must be `2`: two `200`s would mean the
+conditional update is not conditional and the version reached `3`. No lock and no
+retry shim — the pin is the observable outcome, so a conditional
+`findOneAndUpdate` on `version` satisfies it and a read-then-write does not.
+
+**Defect found and repaired in the pinned pack.** `MATCHES_TEMPLATE_ID` and
+`WELCOME_TEMPLATE_ID` in `admin-notification-templates.test.ts` were **25-hex**
+literals; `new ObjectId("…")` throws `BSONError` at module load, so that spec
+could never have turned green once its routes existed — the pack reddened at
+import before reaching a single assertion, which is why the round-1 probes did not
+catch it. Both are now 24 hex. This is a repair, not a loosening: every existing
+assertion is untouched.
+
+**Measurement (working tree on top of `2a5e588a`; every stub deleted before
+handoff).** The suite is type-correct against the intended signatures: ten
+throw-only/`500` signature stubs (`tsc` exit 0) make integration `48 failed (48)`
+— 28 inherited plus the 20 added here — and every failure is an `AssertionError`
+at a status (`expected 500 to be 200 / 201 / 401 / 403 / 404 / 412 / 422 / 428`;
+the concurrency arm reads `expected [500, 500] to deeply equal [200, 412]`), so
+no new case fails in arrange code. The unit pins are unchanged at `46 failed
+(46)`. In the delivered state — no production module — unit reports 2 files
+failed at `Cannot find package`, integration 3 files failed the same way, and
+`tsc` reports exactly **ten** `TS2307`, one per missing module. The count moved
+from nine because the collection route is a module of its own and §9.4's
+`GET`/`POST` cannot be pinned without importing it; every error is a missing
+module and there is no other type error. `eslint` 0 errors / 0 warnings and
+`prettier --check` clean on the three touched specs and this record.
