@@ -33,6 +33,12 @@ export interface RequestContext {
   /** The `session` id (hex) backing the request, when known. */
   readonly sessionId?: string;
   /**
+   * The acting admin's user id when the session is an impersonation session, or
+   * `null` for an ordinary one (contract §9.1: billing mutations are refused
+   * under impersonation).
+   */
+  readonly impersonatedBy?: string | null;
+  /**
    * The `attendeeSessions` row id (hex), when the credential is an anonymous
    * attendee session rather than a signed-in user (contract §0.2 `attendee`).
    */
