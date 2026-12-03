@@ -1,3 +1,9 @@
+## [1.97.0](https://github.com/yahodu/openpic-webapp/compare/v1.96.1...v1.97.0) (2026-12-03)
+
+### Features
+
+- **admin:** OP-144 implement admin tenant and user management ([#1070](https://github.com/yahodu/openpic-webapp/issues/1070)) ([05cbda7](https://github.com/yahodu/openpic-webapp/commit/05cbda78e760d5f53cf874a57cc76a40aa48195f)), closes [#1066](https://github.com/yahodu/openpic-webapp/issues/1066)
+
 ## [1.96.1](https://github.com/yahodu/openpic-webapp/compare/v1.96.0...v1.96.1) (2026-12-03)
 
 ### Bug Fixes
