@@ -306,3 +306,95 @@ from nine because the collection route is a module of its own and §9.4's
 `GET`/`POST` cannot be pinned without importing it; every error is a missing
 module and there is no other type error. `eslint` 0 errors / 0 warnings and
 `prettier --check` clean on the three touched specs and this record.
+
+## GREEN sign-off (card `t_c68755dd`)
+
+Implemented on branch `OP-146-feature-admin-notification-catalogue`; the five pin
+specs and this record's RED sections are unchanged from `cf74de0c`
+(`git diff --stat 8d4d3c8f..HEAD -- apps/web/src/test` stays the five spec files).
+
+**Landed.**
+
+- `@/server/admin/notification-type-patch` — the refusing whitelist (§D1) and the
+  merged-document invariant checker (§D2).
+- `@/server/admin/template-variables` — the two-direction diff (§D3).
+- `GET /admin/notification-types` serves every stored row (disabled included),
+  projected through the schema so `_id` never leaves.
+- `PATCH /admin/notification-types/{typeKey}` through `defineAdminMutation`: the
+  `If-Match` precondition is read from the stored `version`, the merged document
+  is invariant-checked, and the write is one conditional `findOneAndUpdate` on
+  `{ typeKey, version }` — the loser of a race gets `412` because the retried
+  snapshot no longer matches (§D4/round-1 §E).
+- `GET …/impact` counts the ledger's rows in `${now − 30d, now}`, `skipped` rows
+  included, `perDay` rounded half-up; an unknown key is `404` (§D5/round-1 §C).
+- Templates: collection `GET` (filters, `_id` projected away) and `POST`
+  (`201` + `Location`, `version: 1`, `active: true`, one audit row); `PATCH
+{templateId}` is versioned and refused on a variables/copy mismatch (§D3);
+  `preview` renders through the shipped `renderTemplate`; `test-send` refuses any
+  destination but the acting admin, renders and sends through the configured
+  transport, and records one `.test` dispatch with the contact as a digest
+  (§D6/§D7).
+- `GET /admin/transport/health` reads through `@/server/services/transport-health`
+  and reports `{ adapter, reachable, drift }`; drift never fails the route (§D8).
+- `ADMIN_NOTIFICATION_ERROR_CODES` (`template_variable_mismatch`,
+  `test_send_self_only`) appended to `API_ERROR_CODES` with its own `422`
+  transport table, never widening `ERROR_CODES`.
+- The eight routes are registered in `route-registry.ts` and `docs/openapi.json`
+  is regenerated.
+
+**Decision — the template list serves stored rows.** The round-1 filter pin seeds
+a row with `channel: "sms"` and requires it back from `?channel=sms`, while the
+shipped `notificationTemplateSchema` names only the three routing groups. The list
+therefore projects the stored documents (`{ _id: 0 }`) instead of schema-parsing
+them; the create and the `PATCH` response are still schema-projected. A later card
+that wants the template `channel` vocabulary tightened must re-pin that row first.
+
+**Decision — the Novu import boundary.** `eslint.config.mjs` forbade _any_ module
+outside `apps/web/src/server/adapters/novu/**` from importing the Novu read, which
+makes the card's service seam impossible to write. The health service is granted
+the same narrow exception the config already grants the transport composition
+root (logging boundary kept, Novu pattern dropped for that one file). The route
+still imports only `@/server/services/**`.
+
+**Decision — audit coverage.** The two PATCHes (and the template create) go
+through `defineAdminMutation` and write one `audit_logs` row inside the
+transaction. `preview` writes nothing. `test-send` is not a §9.1 mutation (no
+`reason`), so it writes the dispatch ledger row and the `admin.mutation` log line
+but no audit row; a card that wants one must decide what its reason and
+before/after snapshot are.
+
+**Measurement.** focused unit `46 passed (46)`; focused integration
+`admin-notification-types` `21 passed`, `admin-transport-health` `6 passed`,
+`admin-notification-templates` `18 passed | 4 failed` (the dispute below). Full
+`unit` project `4237 passed | 3 skipped`; full `integration` project `2035
+passed | 4 failed` — exactly the four disputed arms, no other regression.
+`tsc` exit 0; scoped `eslint` 0 errors (a whole-repo run exhausts this
+container's 3.8 GB heap); `prettier --check .` clean.
+
+## Dispute — four template arms count the _sign-in's_ OTP dispatch
+
+`apps/web/src/test/integration/admin-notification-templates.test.ts` lines 353,
+379, 402 and 427 assert the **total** contents of `notification_dispatches` after
+the case's own admin sign-in:
+
+- `:353`/`:379` — `expect(await dispatches()).toHaveLength(0)` after a preview;
+- `:402` — the same after a refused test send;
+- `:427` — `toHaveLength(1)` and `rows.at(0)` read as the `.test` row.
+
+The harness's sign-in is the real email-OTP handshake, and the OTP send writes the
+ledger row itself: measured in this worktree, one `signInPlatformAdmin` leaves
+exactly one `notificationDispatches` row of type `auth.otp.email.requested`
+(probe: `["auth.otp.email.requested"]`). The existing
+`selfie-rejected-recipient.test.ts` names the same fact and clears the ledger after
+its arrange (`consumeSetupTraffic`: "the sign-in flow sends its verification email
+through the dispatch ledger, so `notificationDispatches` already holds rows before
+the rejection exists").
+
+So the four arms cannot pass for any implementation that does not special-case
+test input, and the production code is correct without them: the preview writes no
+row, the refused test send writes no row, and the accepted one writes exactly its
+`.test` row (verified by filtering the ledger). Proposed correction, assertion
+unchanged: add a `clearDispatches()` helper (`deleteMany({})`) and call it after
+the last sign-in of each of the four cases — the `consumeSetupTraffic` precedent —
+so `dispatches()` measures the request and nothing else. No spec, factory or
+helper was edited by this delivery; the four arms are left red pending the fix.
