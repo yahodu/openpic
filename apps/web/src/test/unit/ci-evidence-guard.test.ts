@@ -119,7 +119,7 @@ import {
  * `docs/CONVENTIONS.md` §9.1), which is why the fix is pinned by executable
  * fixtures and not only by text matching.
  *
- * **Executable fixtures.** The five cases below extract the real `run:` body,
+ * **Executable fixtures.** The seven cases below extract the real `run:` body,
  * write it to a temp file, and run it with `bash` under a temp `bin/` whose
  * `curl` picks its answer by **URL substring** (never by call order; an
  * unmatched URL answers a valid JSON error body) and whose `sleep` returns at
@@ -132,7 +132,19 @@ import {
  *   D. a conflicting PR must **fail** with the conflict annotation (step 2 is
  *      not weakened by the source change);
  *   E. check runs not yet listed while the run list holds both workflows must
- *      **pass** (the retained fallback) and print both run URLs.
+ *      **pass** (the retained fallback) and print both run URLs;
+ *   H. a **non-2xx** fresh read — `403` with the body
+ *      `{"message":"Resource not accessible by integration"}` and no
+ *      `total_count` — must not be read as an empty source: the guard must still
+ *      **pass** on the retained list *and* print a `::warning::` line naming the
+ *      source and the body's `message` (card `t_d47dab79`);
+ *   I. the same refused read against a run list that holds no `CI` / `PR Checks`
+ *      run must **fail**, and the log must keep the two facts apart — the fresh
+ *      source could not be read, the list held no run — so no line may report
+ *      the fabricated `check-runs=0` (card `t_d47dab79`).
+ *
+ * (The letters F and G belong to the sibling pin card `t_4ce760c0`, which
+ * extends this same block.)
  *
  * **Log contract on the two paths.** A pass (cases A and E) must print the run
  * URL of each workflow it accepted (`…/actions/runs/<id>` for `CI` and for
@@ -141,6 +153,23 @@ import {
  * count — e.g. `check-runs=2 …` and `run list=3 …`; the spelling is free, the
  * *attribution* is not, because the whole point is to tell a lagging list index
  * from a real absence. Case D keeps the existing conflict annotation.
+ *
+ * **Error-path contract (card `t_d47dab79`, the review of `t_b48d3d10`).** The
+ * fresh read ships as `curl -sS` with **no `-f`**, so a non-2xx answer arrives
+ * as the read's *body*: `jq -r '.total_count // 0'` prints `0` and
+ * `.check_runs[]?` prints nothing. A permission regression on
+ * `commits/<sha>/check-runs` therefore drops S1 silently, leaves the guard on
+ * the retained list whose lag this fix exists to remove, and reports
+ * `check-runs=0` — evidence of absence instead of evidence of a broken read.
+ * The decided shape is **warn and keep going**, not fail-fast: a transient 5xx
+ * or rate-limit must not redden a green head, which is the very defect this
+ * guard was fixed for. So the fresh read gains a status check (and nothing else
+ * gains one), one `::warning::` names the source and the body's `message`, and
+ * the fail line never spells an unreadable source as `0`. Cases H and I pin
+ * that; their stub `curl` honours `-f` / `--fail-with-body`, `-w %{http_code}`
+ * and `-o <file>` exactly like curl, so either spelling of the status check is
+ * accepted. No ADR number is consumed: ADR-0305 already records the enforcement
+ * contract and this card adds only the fresh source's error arm.
  *
  * **Trigger boundary (deliberate).** `pull_request_target` was considered as a
  * trigger and **rejected**: its check attachment to the PR head rollup is
@@ -574,6 +603,14 @@ interface StubResponse {
 
   /** The JSON body the stub prints (already serialized). */
   readonly body: string;
+
+  /**
+   * The HTTP status this answer carries, defaulting to `200`. A status of 400
+   * or above is what `curl -f` / `curl --fail-with-body` turn into a non-zero
+   * exit, so a case can prove the guard checked the status of a read instead of
+   * parsing the body of a refusal.
+   */
+  readonly status?: number;
 }
 
 /** What one fixture execution of the guard script produced. */
@@ -605,6 +642,26 @@ const CONFLICTING_PR = {
   mergeable_state: "dirty",
 };
 
+/**
+ * The body `GET /repos/{repo}/commits/<sha>/check-runs` answers a token that has
+ * lost `checks: read` — measured verbatim. It is the reason a status-blind read
+ * is indistinguishable from an empty source: `total_count` is absent, so
+ * `jq -r '.total_count // 0'` prints `0` and `.check_runs[]?` prints nothing.
+ */
+const CHECK_RUNS_FORBIDDEN_BODY = '{"message":"Resource not accessible by integration"}';
+
+/** The `message` the 403 body carries; the log must report it with its source. */
+const CHECK_RUNS_FORBIDDEN_MESSAGE = "Resource not accessible by integration";
+
+/** The status that body arrives with: the read failed, it did not return zero runs. */
+const CHECK_RUNS_FORBIDDEN_STATUS = 403;
+
+/**
+ * The fabricated count a status-blind read produces from that body — `check-runs=0`
+ * on the fail line reads as evidence of absence rather than a broken read.
+ */
+const ZERO_CHECK_RUNS_CLAIM = /check[- ]?runs?\s*[=:]\s*0\b/i;
+
 /** The `sleep` stub: the guard's 6 × 10 s poll must not make the suite wait. */
 const SLEEP_STUB = [
   "#!/usr/bin/env bash",
@@ -632,6 +689,19 @@ function mergeablePullResponses(): StubResponse[] {
     { url: `/commits/${HEAD_SHA}/pulls`, body: json([MERGEABLE_PR]) },
     { url: "/pulls/1051", body: json(MERGEABLE_PR) },
   ];
+}
+
+/**
+ * The fresh source as a **refused** read: a `403` with the permission body and
+ * no `total_count`. A guard that checks the status notices a failed read; a
+ * guard that only parses the body sees an empty source.
+ */
+function forbiddenCheckRunsResponse(): StubResponse {
+  return {
+    url: `/commits/${HEAD_SHA}/check-runs`,
+    status: CHECK_RUNS_FORBIDDEN_STATUS,
+    body: CHECK_RUNS_FORBIDDEN_BODY,
+  };
 }
 
 /**
@@ -680,27 +750,76 @@ function shellWord(value: string): string {
 /**
  * The stub `curl`: pick the answer by URL substring; an unmatched URL answers a
  * valid JSON error body, exactly like a real 404 does.
+ *
+ * The stub also emulates the curl flags with which a guard can **notice** a
+ * non-2xx answer, because that is the behaviour the error-path cases measure:
+ *
+ * - `-f` / `--fail` — print no body and exit 22 when the status is 400 or above;
+ * - `--fail-with-body` — print the body and exit 22 when the status is 400 or
+ *   above;
+ * - `-w <format>` — append `format` after the body, with `%{http_code}`
+ *   substituted, so a guard can keep the body *and* read the status;
+ * - `-o <file>` — write the body to `file` and print only `-w`'s suffix.
+ *
+ * A guard that passes none of them gets the body and exit 0 whatever the
+ * status, exactly like today's `api()` (`curl -sS`, no `-f`).
  */
 function curlStub(responses: readonly StubResponse[]): string {
-  const arms = responses.map(
-    (response) =>
-      `  *${shellWord(response.url)}*)\n    printf '%s' ${shellWord(response.body)}\n    ;;`
+  const arms = responses.map((response) =>
+    [
+      `  *${shellWord(response.url)}*)`,
+      `    status=${String(response.status ?? 200)}`,
+      `    body=${shellWord(response.body)}`,
+      "    ;;",
+    ].join("\n")
   );
   return [
     "#!/usr/bin/env bash",
     "# Stub GitHub API: the answer is selected by URL substring, never by call order.",
     "# An unmatched URL answers a valid JSON error body (a real 404 is JSON too).",
+    "# -f / --fail, --fail-with-body, -w and -o are emulated like curl's, so a",
+    "# case can tell a status check from a body read.",
     "set -euo pipefail",
     'url=""',
-    'for argument in "$@"; do',
-    '  case "$argument" in',
-    '    http*) url="$argument" ;;',
+    "fail=0",
+    "fail_with_body=0",
+    'out_file=""',
+    'write_out=""',
+    'while [ "$#" -gt 0 ]; do',
+    '  case "$1" in',
+    '    http*) url="$1" ;;',
+    "    -f|--fail) fail=1 ;;",
+    "    --fail-with-body) fail_with_body=1 ;;",
+    '    -o|--output) out_file="${2:-}"; shift ;;',
+    '    --output=*) out_file="${1#--output=}" ;;',
+    '    -w|--write-out) write_out="${2:-}"; shift ;;',
+    '    --write-out=*) write_out="${1#--write-out=}" ;;',
+    "    -H|--header|-X|--request|-d|--data) shift ;;",
     "  esac",
+    "  shift",
     "done",
+    "status=404",
+    `body=${shellWord(json({ message: "Not Found", status: "404" }))}`,
     'case "$url" in',
     ...arms,
-    `  *) printf '%s' ${shellWord(json({ message: "Not Found", status: "404" }))} ;;`,
     "esac",
+    'if [ -n "$out_file" ]; then',
+    '  printf \'%s\' "$body" > "$out_file"',
+    '  printed=""',
+    "else",
+    '  printed="$body"',
+    "fi",
+    'if [ "$status" -ge 400 ] && [ "$fail" -eq 1 ] && [ "$fail_with_body" -eq 0 ]; then',
+    '  printed=""',
+    "fi",
+    "printf '%s' \"$printed\"",
+    'if [ -n "$write_out" ]; then',
+    "  printf '%b' \"${write_out//%\\{http_code\\}/$status}\"",
+    "fi",
+    'if [ "$status" -ge 400 ] && { [ "$fail" -eq 1 ] || [ "$fail_with_body" -eq 1 ]; }; then',
+    "  exit 22",
+    "fi",
+    "exit 0",
   ].join("\n");
 }
 
@@ -719,6 +838,24 @@ function lineNamesSourceCount(output: string, label: RegExp, count: number): boo
 /** A failure message that shows the executed script's own output. */
 function describeRun(run: GuardRun): string {
   return `exit=${String(run.status)}\nstdout:\n${run.stdout}\nstderr:\n${run.stderr}`;
+}
+
+/**
+ * `true` when some single line of `output` names the check-runs source **and**
+ * quotes the 403 body's `message` — i.e. the log says *which* source failed and
+ * *why*, not merely that it held nothing. When `annotation` is given the same
+ * line must carry it (`::warning::` on the pass arm, where the job stays green);
+ * when it is omitted any annotation — or none — satisfies the fact itself.
+ */
+function lineReportsUnreadableCheckRuns(output: string, annotation?: string): boolean {
+  return output
+    .split("\n")
+    .some(
+      (line) =>
+        /check[- ]?runs/i.test(line) &&
+        line.includes(CHECK_RUNS_FORBIDDEN_MESSAGE) &&
+        (annotation === undefined || line.includes(annotation))
+    );
 }
 
 /**
@@ -915,6 +1052,76 @@ describe("the guard's absence check, executed against a stubbed GitHub API", () 
     expect(run.status, describeRun(run)).toBe(0);
     expect(run.stdout).toContain("/actions/runs/333");
     expect(run.stdout).toContain("/actions/runs/444");
+  });
+
+  it("warns that the fresh source is unreadable and still passes when the check-runs read is refused", () => {
+    // Arrange — a permission regression on `commits/<sha>/check-runs`: the fresh
+    // read answers 403 with a body that carries no `total_count`, so a read that
+    // ignores the status fabricates an empty source. The run list still holds
+    // both workflows at the head, so the guard must pass on that evidence *and*
+    // say that the fresh source could not be read.
+    const run = runGuardScript([
+      ...mergeablePullResponses(),
+      forbiddenCheckRunsResponse(),
+      {
+        url: `/actions/runs?head_sha=${HEAD_SHA}`,
+        body: json({
+          total_count: 2,
+          workflow_runs: [runObject("CI", 333), runObject("PR Checks", 444)],
+        }),
+      },
+    ]);
+
+    // Assert — a refused read is not evidence of absence, so the verdict holds.
+    expect(run.status, describeRun(run)).toBe(0);
+    expect(
+      lineReportsUnreadableCheckRuns(run.stdout, "::warning::"),
+      `a refused fresh read must warn, on a line naming the source and the body's message:\n${describeRun(
+        run
+      )}`
+    ).toBe(true);
+    // And the pass is real: the retained run list supplied both workflows.
+    expect(run.stdout).toContain("/actions/runs/333");
+    expect(run.stdout).toContain("/actions/runs/444");
+  });
+
+  it("fails distinguishing an unreadable fresh source from an empty run list", () => {
+    // Arrange — the same refused fresh read, and a run list that holds no `CI` /
+    // `PR Checks` run. The guard must fail, and the log must keep the two facts
+    // apart: the fresh source could not be read, and the list held no run.
+    const run = runGuardScript([
+      ...mergeablePullResponses(),
+      forbiddenCheckRunsResponse(),
+      {
+        url: `/actions/runs?head_sha=${HEAD_SHA}`,
+        body: json({
+          total_count: 1,
+          workflow_runs: [{ id: 999, name: "PR #1050", event: "dynamic" }],
+        }),
+      },
+    ]);
+
+    // Assert — the verdict is unchanged.
+    expect(run.status, describeRun(run)).toBe(1);
+    expect(run.stdout).toContain("::error::");
+    // Fact 1 of 2: the fresh source could not be read, and the log says why.
+    expect(
+      lineReportsUnreadableCheckRuns(run.stdout),
+      `the fail log must report the refused read, naming the source and the body's message:\n${describeRun(
+        run
+      )}`
+    ).toBe(true);
+    // The fabricated `check-runs=0` is the defect itself: it reads as evidence of
+    // absence, so no line may claim the fresh source held zero runs.
+    expect(
+      run.stdout,
+      `the fail log must not present the refused read as "0 check runs":\n${describeRun(run)}`
+    ).not.toMatch(ZERO_CHECK_RUNS_CLAIM);
+    // Fact 2 of 2: the retained list held no run, and its count is attributed.
+    expect(
+      lineNamesSourceCount(run.stdout, /\blist\b|actions\/runs/i, 1),
+      `the fail log must attribute the retained list's count (1):\n${describeRun(run)}`
+    ).toBe(true);
   });
 });
 
