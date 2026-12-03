@@ -1,3 +1,9 @@
+## [1.96.1](https://github.com/yahodu/openpic-webapp/compare/v1.96.0...v1.96.1) (2026-12-03)
+
+### Bug Fixes
+
+- **ci:** OP-101 print an unreachable check-runs status once (000, not 000000) ([#1064](https://github.com/yahodu/openpic-webapp/issues/1064)) ([6bcd900](https://github.com/yahodu/openpic-webapp/commit/6bcd900a2d783b987bbfe2fb04c7a27861c27ca3))
+
 ## [1.96.0](https://github.com/yahodu/openpic-webapp/compare/v1.95.3...v1.96.0) (2026-12-03)
 
 ### Features
