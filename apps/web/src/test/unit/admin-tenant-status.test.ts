@@ -52,7 +52,7 @@ function refusalOf(from: TenantStatus, to: TenantStatus): ErrorFacts {
     }
     throw error;
   }
-  throw new Error(`expected ${String(from)} → ${String(to)} to be refused`);
+  throw new Error(`expected ${from} → ${to} to be refused`);
 }
 
 /** Every transition the admin route may apply. */
