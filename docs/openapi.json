@@ -23,6 +23,37 @@
         }
       }
     },
+    "/api/v1/admin/invitations": {
+      "post": {
+        "security": [
+          {
+            "sessionCookie": []
+          }
+        ],
+        "responses": {
+          "401": {
+            "description": "The §0.6 error envelope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "The §0.6 error envelope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/echo": {
       "post": {
         "security": [],
@@ -5589,6 +5620,23 @@
         }
       }
     },
+    "/api/v1/test-support/audit-logs": {
+      "get": {
+        "security": [],
+        "responses": {
+          "500": {
+            "description": "The §0.6 error envelope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/test-support/logs": {
       "get": {
         "security": [],
@@ -5608,6 +5656,23 @@
     },
     "/api/v1/test-support/otp": {
       "get": {
+        "security": [],
+        "responses": {
+          "500": {
+            "description": "The §0.6 error envelope.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/test-support/platform-role": {
+      "post": {
         "security": [],
         "responses": {
           "500": {
@@ -5853,7 +5918,9 @@
                   "liveness_challenge_invalid",
                   "gallery_expired",
                   "invalid_scope",
-                  "invalid_verified_email"
+                  "invalid_verified_email",
+                  "reason_required",
+                  "last_admin"
                 ]
               },
               "message": {
