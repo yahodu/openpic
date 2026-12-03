@@ -249,6 +249,27 @@ export default tseslint.config(
     },
   },
   {
+    // The admin transport-health seam (OP-146 §7, contract §9.4; ADR-1010 §D8)
+    // reads the Novu workflow list to report drift to an operator. It lives in
+    // `services/` so route handlers never import an adapter; the Novu pattern is
+    // dropped for this one module only, exactly as the composition root below is
+    // allowed to name the vendor adapter it selects.
+    files: ["apps/web/src/server/services/transport-health.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              group: ["**/server/logging/**", "@/server/logging/*"],
+              message: "Import only the Logger port from @/server/logging.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  {
     // The config-driven transport factory is the composition root that must
     // name the vendor adapter it selects (OP-94 §1 follow-up, ADR-0105). The
     // service the route depends on stays adapter-free; this factory is the one

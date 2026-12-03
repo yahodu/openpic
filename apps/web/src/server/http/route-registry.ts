@@ -183,6 +183,65 @@ export const ROUTE_REGISTRY: readonly RouteRegistration[] = [
   // `admin-route-conformance.test.ts` holds every later admin route to the same
   // `admin` label, `admin` rate class and §9.x section.
   entry("/api/v1/admin/invitations", ["POST"], "admin", "admin", "required", "§9.2", true),
+  // OP-146 §9.4: the notification console. Routing and copy are policy that live
+  // sends point at, so every PATCH is versioned and audited; the reads publish
+  // the catalogue, the impact estimate and the transport's drift state.
+  entry(
+    "/api/v1/admin/notification-templates",
+    ["GET", "POST"],
+    "admin",
+    "admin",
+    "none",
+    "§9.4",
+    true
+  ),
+  entry(
+    "/api/v1/admin/notification-templates/:templateId",
+    ["PATCH"],
+    "admin",
+    "admin",
+    "none",
+    "§9.4",
+    true
+  ),
+  entry(
+    "/api/v1/admin/notification-templates/:templateId/preview",
+    ["POST"],
+    "admin",
+    "admin",
+    "none",
+    "§9.4",
+    true
+  ),
+  entry(
+    "/api/v1/admin/notification-templates/:templateId/test-send",
+    ["POST"],
+    "admin",
+    "admin",
+    "none",
+    "§9.4",
+    true
+  ),
+  entry("/api/v1/admin/notification-types", ["GET"], "admin", "admin", "none", "§9.4", false),
+  entry(
+    "/api/v1/admin/notification-types/:typeKey",
+    ["PATCH"],
+    "admin",
+    "admin",
+    "none",
+    "§9.4",
+    true
+  ),
+  entry(
+    "/api/v1/admin/notification-types/:typeKey/impact",
+    ["GET"],
+    "admin",
+    "admin",
+    "none",
+    "§9.4",
+    false
+  ),
+  entry("/api/v1/admin/transport/health", ["GET"], "admin", "admin", "none", "§9.4", false),
   // OP-145 §9.3: the pricing console. Plans are policy that live subscriptions
   // point at, so every route is an audited `admin` mutation; the plan DELETE
   // exists only to refuse (§9.3 "Plans are never deleted").
