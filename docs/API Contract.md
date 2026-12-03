@@ -396,16 +396,18 @@ Both bodies carry `details = { entitlementKey, limit, used, periodKey, scope, re
 
 These are contract violations, not style preferences. Enforce with response-schema tests.
 
-| Never returned by any endpoint, to any caller, including admins                                                     | Why                                                                                   |
-| ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| Face embeddings / vectors (`imageFaces.vectors.*`, `selfies.embedding`) in any form, raw or base64                  | Schema P8 / §27. Biometric data.                                                      |
-| Raw bearer tokens after their single issuance response (`attendeeSessions` token, `invitations` token, push tokens) | Schema §27 — hashed at rest                                                           |
-| R2 bucket names, object keys, `locationKey`, presigned-URL signing secrets, `MEDIA_SIGNING_SECRET`                  | Schema §11.2 — logical keys only                                                      |
-| Provider API keys, webhook secrets, `externalRefs[].meta`                                                           | Only that vendor's adapter reads `meta`                                               |
-| Full email/phone of **another** user                                                                                | Masked per §0.13. `eventMembers` listings return `displayName` + masked contact only. |
-| OTP codes, in any channel, in any log, in any dispatch record (`retainBody: false`)                                 | Notification rule 6                                                                   |
-| `rawPayload` of provider webhooks outside `/admin`                                                                  |                                                                                       |
-| Another tenant's data, under any circumstances                                                                      | §0.4                                                                                  |
+| Never returned by any endpoint, to any caller, including admins — except the one scoped exception stated under this table | Why                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| Face embeddings / vectors (`imageFaces.vectors.*`, `selfies.embedding`) in any form, raw or base64                        | Schema P8 / §27. Biometric data.                                                      |
+| Raw bearer tokens after their single issuance response (`attendeeSessions` token, `invitations` token, push tokens)       | Schema §27 — hashed at rest                                                           |
+| R2 bucket names, object keys, `locationKey`, presigned-URL signing secrets, `MEDIA_SIGNING_SECRET`                        | Schema §11.2 — logical keys only                                                      |
+| Provider API keys, webhook secrets, `externalRefs[].meta`                                                                 | Only that vendor's adapter reads `meta`                                               |
+| Full email/phone of **another** user                                                                                      | Masked per §0.13. `eventMembers` listings return `displayName` + masked contact only. |
+| OTP codes, in any channel, in any log, in any dispatch record (`retainBody: false`)                                       | Notification rule 6                                                                   |
+| `rawPayload` of provider webhooks outside `/admin`                                                                        |                                                                                       |
+| Another tenant's data, under any circumstances                                                                            | §0.4                                                                                  |
+
+The one scoped exception: `plans.prices[].externalRefs` is returned by `GET /api/v1/admin/plans` (§9.3) and by no other endpoint, narrowed to the schema §14.1 shape `{provider, env, kind, id}` (`ADR-1009`). It is not secret material — the vendor credential lives in the platform secret store and never in Mongo (schema §27) — so the identifier grants no payment capability; it tells an admin which vendor plan a price bills through. `externalRefs[].meta` and every other document's `externalRefs` stay banned for every caller, admins included.
 
 ---
 
@@ -977,7 +979,7 @@ Contract notes:
 - `entitlements` is returned **verbatim from the DB**, including `resetPeriod`, `scope` and `enforcement`, plus an added `display` string for UI. Adding an entitlement key is a **data edit with zero API change** — clients must render unknown keys generically from `display` rather than switch on a hard-coded key list.
 - `limit: null` + `enforcement: "feature"` means a boolean gate; `enabled` disambiguates on/off.
 - `limit: null` + `enforcement: "hard"` means **unlimited**.
-- `plans.prices[].externalRefs` is **never** exposed (§0.15).
+- `plans.prices[].externalRefs` is **never** exposed by this public endpoint (§0.15); the one surface that serves it, narrowed to the schema §14.1 shape `{provider, env, kind, id}`, is `GET /admin/plans` (§9.3, `ADR-1009`).
 - Retired plans (`active: false`) are excluded unless `?includeInactive=true` with `admin` auth.
 
 ## 3.2 Subscription
@@ -2988,15 +2990,15 @@ Auth `user` · `{ "purpose": "terms_of_service", "policyVersion": "tos-2026-03" 
 
 ## 9.3 Plans
 
-| Method & path                                              | Purpose                                                                                                                                                                                                            |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `GET /admin/plans?includeInactive=true`                    | Full plan docs incl. `prices[].externalRefs`                                                                                                                                                                       |
-| `POST /admin/plans`                                        | Create. `version: 1`.                                                                                                                                                                                              |
-| `PATCH /admin/plans/{key}`                                 | **`If-Match` required.** Bumps `version` when `entitlements` change. Requires `reason`. Emits `admin.plan.modified` to other admins.                                                                               |
-| `POST /admin/plans/{key}/prices`                           | Append a price. Adding yearly billing = one array push, zero schema change.                                                                                                                                        |
-| `PATCH /admin/plans/{key}/prices/{priceKey}`               | `active`, `validUntil` only. **Amounts are immutable** — a price change is a new `priceKey` → `422 price_amount_immutable`.                                                                                        |
-| `POST /admin/tenants/{tenantId}/entitlement-grants`        | Manual top-up / promo / negotiated override. Body `{ entitlementKey, delta, overrideLimit?, validFrom, validUntil?, source: { kind: "manual"\|"promo", note }, reason }`. **Additive row, never a plan mutation.** |
-| `DELETE /admin/tenants/{tenantId}/entitlement-grants/{id}` | Sets `validUntil = now`. Never hard-deletes.                                                                                                                                                                       |
+| Method & path                                              | Purpose                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /admin/plans?includeInactive=true`                    | Full plan documents (active **and** retired) with the price lifecycle fields `validFrom`/`validUntil` and `prices[].externalRefs` in the schema §14.1 shape `{provider, env, kind, id}`; admin-only, `meta` never returned (`ADR-1009`). |
+| `POST /admin/plans`                                        | Create. `version: 1`.                                                                                                                                                                                                                    |
+| `PATCH /admin/plans/{key}`                                 | **`If-Match` required.** Bumps `version` when `entitlements` change. Requires `reason`. Emits `admin.plan.modified` to other admins.                                                                                                     |
+| `POST /admin/plans/{key}/prices`                           | Append a price. Adding yearly billing = one array push, zero schema change.                                                                                                                                                              |
+| `PATCH /admin/plans/{key}/prices/{priceKey}`               | `active`, `validUntil` only. **Amounts are immutable** — a price change is a new `priceKey` → `422 price_amount_immutable`.                                                                                                              |
+| `POST /admin/tenants/{tenantId}/entitlement-grants`        | Manual top-up / promo / negotiated override. Body `{ entitlementKey, delta, overrideLimit?, validFrom, validUntil?, source: { kind: "manual"\|"promo", note }, reason }`. **Additive row, never a plan mutation.**                       |
+| `DELETE /admin/tenants/{tenantId}/entitlement-grants/{id}` | Sets `validUntil = now`. Never hard-deletes.                                                                                                                                                                                             |
 
 **Plans are never deleted** (`422 plan_deletion_forbidden`) — live subscriptions and historical invoices point at them. Retirement is `active: false` (grandfathering: active-for-existing, hidden-for-new).
 
