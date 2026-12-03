@@ -68,6 +68,14 @@ export interface UserPrincipal {
   readonly sessionTwoFactorVerified: boolean;
   /** The `session` document id (hex) backing this request, or `null`. */
   readonly sessionId?: string | null;
+  /**
+   * The acting admin's user id when this session is an impersonation session
+   * (Better Auth's admin plugin), or `null` for an ordinary session.
+   *
+   * Optional so a fixture that predates impersonation stays assignable; the
+   * resolver always sets it.
+   */
+  readonly impersonatedBy?: string | null;
   readonly banned: boolean;
   readonly banReason: string | null;
   readonly banExpires: Date | null;
@@ -420,6 +428,7 @@ export async function resolvePrincipal(
     twoFactorEnabled: asBoolean(user.twoFactorEnabled),
     sessionTwoFactorVerified: asBoolean(session.twoFactorVerified),
     sessionId: asString(session.id) ?? asString(session.sessionId),
+    impersonatedBy: asString(session.impersonatedBy),
     banned: asBoolean(user.banned),
     banReason: asString(user.banReason),
     banExpires: asDate(user.banExpires),
@@ -497,6 +506,7 @@ export function requireAuth(label: AuthLabel, options: RequireAuthOptions): Rout
     if (principal !== null && principal.kind === "user") {
       Object.assign(ctx, {
         principal: principal.userId,
+        impersonatedBy: principal.impersonatedBy ?? null,
         ...(principal.sessionId === null || principal.sessionId === undefined
           ? {}
           : { sessionId: principal.sessionId }),
