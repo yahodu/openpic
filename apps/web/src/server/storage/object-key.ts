@@ -41,6 +41,9 @@ const ADMITTED_EXTENSIONS: readonly string[] = [
 /**
  * Build a content-addressed object key under the `images/` prefix.
  *
+ * This builder covers **originals** (`images/<sha256>.<ext>`) only. `selfies/<sha256>` and
+ * `thumbnails/<sha256>.webp` come from `selfieObjectKey` and the derivative-complete route.
+ *
  * @param contentHash - The lowercase 64-hex SHA-256 of the original bytes.
  * @param extension - One of the admitted image extensions, without a dot.
  * @returns `` `images/${contentHash}.${extension}` ``.
