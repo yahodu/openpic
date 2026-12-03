@@ -622,12 +622,14 @@ Never `r2Bucket: "images-originals"` or `queueUrl: "https://..."`. Instead:
 ```js
 storage: {
   locationKey: "originals",                 // resolved by config -> provider/bucket/region
-  objectKey:   "a3f9e1.../v1.jpg",
+  objectKey:   "images/<sha256>.jpg",
   bytes: 8421310, contentType: "image/jpeg",
   checksum: { algo: "sha256", value: "a3f9e1..." },
   storedAt: ISODate()
 }
 ```
+
+`objectKey` is the content address. An original is `images/<sha256>.<ext>`, where `<ext>` is one of `jpg`, `jpeg`, `png`, `webp`, `avif`, `heic`, `heif`, `tif`, `tiff`, `svg`, `pdf`. A selfie is `selfies/<sha256>` with no extension, and that object lives in the `originals` location. A thumbnail derivative is `thumbnails/<sha256>.webp`. `<sha256>` is the lowercase 64-hex SHA-256 of the **original** bytes, and a derivative reuses the original's hash. There is no `version` segment: the `<hash>/v1.<ext>` example in earlier revisions of this section was illustrative and matches no key any writer stores. The builders are `buildObjectKey` (`apps/web/src/server/storage/object-key.ts`) and `selfieObjectKey` (`apps/web/src/server/attendee/selfie-submit.ts`), plus the internal derivative-complete route; the decision to pin the worker storage port to this grammar is recorded in `openpic-worker` ADR-0013.
 
 `locationKey` is resolved at runtime to `{provider, bucket, region, endpoint, credentials}`. Changing bucket, region or cloud is a config change plus a copy job; the millions of `mediaAssets` documents never change. Same pattern for `processing.queueKey` (§18).
 
