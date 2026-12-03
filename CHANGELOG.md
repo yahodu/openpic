@@ -1,3 +1,9 @@
+## [1.98.0](https://github.com/yahodu/openpic-webapp/compare/v1.97.0...v1.98.0) (2026-12-03)
+
+### Features
+
+- **admin:** OP-145 implement admin plans, prices and entitlement grants ([#1074](https://github.com/yahodu/openpic-webapp/issues/1074)) ([8d4d3c8](https://github.com/yahodu/openpic-webapp/commit/8d4d3c8fd9ff944a840085f1c713db7999326ee0))
+
 ## [1.97.0](https://github.com/yahodu/openpic-webapp/compare/v1.96.1...v1.97.0) (2026-12-03)
 
 ### Features
