@@ -197,7 +197,11 @@ and paste the output into the PR:
 - **G3** the gating name set is present on the head: `ci`, `audit`, `audit-dev`,
   `secret-scan`, `lint`, `unit_test`, `test_coverage`, `env-changes`,
   `validate-branch-name`, `validate-pr-title`,
-  `Assert CI evidence for the pushed head`.
+  `Assert CI evidence for the pushed head`. The guard's absence check reads the
+  commit's check runs (`commits/<sha>/check-runs`, each `details_url`'s
+  `/actions/runs/<id>`) as well as the `actions/runs?head_sha=` list, and fails
+  only when both lack a `CI` and a `PR Checks` run (ADR-0305 §Amendment A1); an
+  empty list index alone is not evidence of absence.
 - **G4 (audit freshness)** No commit on `origin/main` in
   `<merge-base>..origin/main` may touch the audit input surface —
   `pnpm-lock.yaml`, `pnpm-workspace.yaml`, `package.json`,

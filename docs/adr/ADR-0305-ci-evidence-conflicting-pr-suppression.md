@@ -1,6 +1,7 @@
 # ADR-0305 — CI evidence is a `CI`/`PR Checks` run on the head SHA: a PR conflicting with `main` starts no `pull_request` run
 
 - **Status:** Accepted · **Date:** 2026-10-23
+- **Amended:** 2026-12-02 — §Amendment A1: the absence check reads the commit's check runs; the `actions/runs?head_sha=` list index lags `pull_request` runs by minutes.
 - **Card:** OP-101 follow-up (process/ADR) — record the CI-evidence rule (`t_f141ecd8`, raised by the root-cause card `t_2d14ac1f`, itself raised by the draft-PR inventory `t_b8edc166` / `t_e43b1ff0`)
 - **Relates to:** [ADR-0304](ADR-0304-stale-draft-pr-reconciliation.md) (the same eight closed draft PRs — the population this record's category error was found on), [ADR-0300](ADR-0300-adr-number-range-allocation-policy.md) (the board-wide `0300`–`0319` range this record draws its number from; the shared `docs/adr/README.md` ledger is the file every lane branch conflicts on), [ADR-0142](ADR-0142-op101-ci-audit-job-split.md) / [ADR-0144](ADR-0144-op101-ci-audit-job-split-review-signoff.md) (the OP-101 lane's CI-workflow changes)
 - **Schema:** n/a · **Contract:** n/a (process + one CI workflow; no application code)
@@ -150,6 +151,8 @@ Its contract, as specified (card `t_fe3b946f`, RED → GREEN sibling `t_22f95e1f
    with an `::error::` annotation when the PR is conflicting.
 5. **A belt-and-braces absence check:** when the PR _is_ mergeable, it fails if
    neither `CI` nor `PR Checks` has a run whose `head_sha` equals the pushed SHA.
+   **Amended 2026-12-02:** see §Amendment A1 — the source rule is part of this
+   invariant.
 6. **No untrusted `${{ … }}` interpolation in any `run:` body** — `github.sha` and
    `github.repository` are transported through the step `env:` map, per
    [ADR-0303](ADR-0303-workflow-shell-safety-guard.md)'s shell-safety contract,
@@ -188,6 +191,61 @@ No `CI`/`PR Checks` run ever existed for `97257f5a`, `df6f4866`, `adc73690` or
 `4a0e08e3`. Their PRs (#215, #200, #170, #164) were closed as superseded by
 `main` ([ADR-0304](ADR-0304-stale-draft-pr-reconciliation.md)) and must not be
 reopened to manufacture a run.
+
+## Amendment — 2026-12-02 (card `t_bf56922f`)
+
+The decisions above are unchanged, including §1's meaning of CI evidence. This
+section records a **source** correction to §3 item 5: the run list is not a
+complete view of the runs on the head.
+
+### A1 — The absence check reads the commit's check runs as well as the run list
+
+**Rule.** The guard passes when the union of two sources holds a `CI` run and a
+`PR Checks` run for the pushed SHA:
+
+- **S1 (fresh, primary)**
+  `GET /repos/{repo}/commits/<sha>/check-runs?filter=all&per_page=100`. Each
+  check run's workflow is identified by the run id in its `details_url`
+  (`…/actions/runs/<id>/job/<job>`), read back as
+  `GET /repos/{repo}/actions/runs/<id>` and accepted when
+  `name ∈ {"CI","PR Checks"}` **and** `head_sha == <sha>` **and**
+  `event == "pull_request"`. Check runs carry **job** names (`ci`, `lint`),
+  never workflow names, so the by-id read is the only exact way to name the
+  workflow. Distinct ids are deduped and capped at 20 per attempt.
+- **S2 (cheap, retained)**
+  `GET /repos/{repo}/actions/runs?head_sha=<sha>&per_page=100`, matched by
+  `.name`. It stays because it can see a run whose check runs are not yet
+  registered — the reverse of the lag below.
+- The 6 × 10 s poll is kept. The guard fails only when **both** sources lack a
+  run, and the fail text prints both source counts (`check-runs=…`,
+  `run list=…`) so the log distinguishes a lagging index from a real absence. A
+  pass prints both accepted run URLs. The permissions stay the three read
+  scopes: `checks: read`, `contents: read`, `pull-requests: read`.
+
+**Measured defect (2026-12-02, twice in 25 minutes).** `actions/runs?head_sha=`
+lagged `pull_request` runs by minutes; the guard read the empty index as absence
+and reddened a green tree:
+
+| instant   | PR    | head        | what the list said                                                                                                | what already existed                                                                                                                                   |
+| --------- | ----- | ----------- | ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 19:17:18Z | #1051 | `647fa187…` | `total_count=1` (CodeQL `dynamic` only), so the guard failed; the tree was green on re-run attempt 3 at 19:32:09Z | run `46949394705` (`name=CI`, `event=pull_request`, `created_at=19:15:03Z`), whose `ci`/`audit`/`audit-dev`/`secret-scan` check runs started 19:15:11Z |
+| ~19:09Z   | #1050 | —           | the list lacked both workflows, so the guard failed                                                               | the same lag shape                                                                                                                                     |
+| ~19:32Z   | #1051 | `647fa187…` | the same list answered `total_count=4`                                                                            | —                                                                                                                                                      |
+
+**Rejected.** Widening the poll alone: the measured lag is ~15 minutes, far
+beyond any sane poll. Dropping `Assert CI evidence for the pushed head` from G3:
+it defers detection to merge time and loses the push-time arm that is the point
+of the guard.
+
+**Regression test.** `apps/web/src/test/unit/ci-evidence-guard.test.ts` executes
+the shipped `run:` body against a stubbed GitHub API whose answers are selected
+by URL substring. Its lagging-list fixture — a one-entry run list while fresh
+check runs name both workflows — must pass and print both run URLs, and its
+conflict-suppressed fixture must fail naming both source counts.
+
+**Unchanged.** §1's meaning of CI evidence — a `CI` run and a `PR Checks` run
+whose `head_sha` equals the claimed SHA, cited by run URL — is not redefined;
+only where the guard looks for it.
 
 ## Consequences
 

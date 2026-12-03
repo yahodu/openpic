@@ -104,22 +104,52 @@ jobs:
 
           # 3. Belt-and-braces absence check. With the PR mergeable, require a
           #    run of workflow `CI` and of workflow `PR Checks` with this head
-          #    SHA. Poll briefly so we do not race the runs a push just created.
+          #    SHA. Two sources, and the union decides:
+          #      S1 the commit's check runs — fresh; the `actions/runs?head_sha=`
+          #         list index lags `pull_request` runs by minutes. Check runs
+          #         carry job names, so each `details_url`'s run id is read back
+          #         as a run object to name the workflow.
+          #      S2 the run list — cheap, and it can see a run whose check runs
+          #         are not yet registered.
+          #    Pass as soon as S1 u S2 holds both names. Poll briefly so we do
+          #    not race the runs a push just created.
           for _attempt in 1 2 3 4 5 6; do
-            RUNS=$(api "https://api.github.com/repos/$REPO/actions/runs?head_sha=$SHA&per_page=100")
-            MISSING=""
-            for WORKFLOW in "CI" "PR Checks"; do
-              if ! printf '%s' "$RUNS" \
-                | jq -e --arg wf "$WORKFLOW" '.workflow_runs[] | select(.name == $wf)' >/dev/null; then
-                MISSING="$MISSING $WORKFLOW"
+            CHECK_RUNS=$(api "https://api.github.com/repos/$REPO/commits/$SHA/check-runs?filter=all&per_page=100")
+            CHECK_COUNT=$(printf '%s' "$CHECK_RUNS" | jq -r '.total_count // 0')
+            RUN_IDS=$(printf '%s' "$CHECK_RUNS" \
+              | jq -r '.check_runs[]?.details_url // empty' \
+              | sed -nE 's#.*/actions/runs/([0-9]+).*#\1#p' \
+              | sort -u \
+              | sed -n '1,20p')
+            CI_URL=""
+            PR_CHECKS_URL=""
+            for RUN_ID in $RUN_IDS; do
+              RUN_JSON=$(api "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID")
+              if [ "$(printf '%s' "$RUN_JSON" | jq -r '.head_sha // empty')" = "$SHA" ] &&
+                [ "$(printf '%s' "$RUN_JSON" | jq -r '.event // empty')" = "pull_request" ]; then
+                case "$(printf '%s' "$RUN_JSON" | jq -r '.name // empty')" in
+                  "CI") [ -n "$CI_URL" ] || CI_URL=$(printf '%s' "$RUN_JSON" | jq -r '.html_url // empty') ;;
+                  "PR Checks") [ -n "$PR_CHECKS_URL" ] || PR_CHECKS_URL=$(printf '%s' "$RUN_JSON" | jq -r '.html_url // empty') ;;
+                esac
               fi
             done
-            if [ -z "$MISSING" ]; then
-              echo "CI and PR Checks have runs for $SHA (PR #$PR_NUMBER)."
+
+            RUNS=$(api "https://api.github.com/repos/$REPO/actions/runs?head_sha=$SHA&per_page=100")
+            LIST_COUNT=$(printf '%s' "$RUNS" | jq -r '.total_count // 0')
+            if [ -z "$CI_URL" ]; then
+              CI_URL=$(printf '%s' "$RUNS" | jq -r '[.workflow_runs[]? | select(.name == "CI")][0].html_url // empty')
+            fi
+            if [ -z "$PR_CHECKS_URL" ]; then
+              PR_CHECKS_URL=$(printf '%s' "$RUNS" | jq -r '[.workflow_runs[]? | select(.name == "PR Checks")][0].html_url // empty')
+            fi
+
+            if [ -n "$CI_URL" ] && [ -n "$PR_CHECKS_URL" ]; then
+              echo "CI and PR Checks have runs for $SHA (PR #$PR_NUMBER): CI $CI_URL · PR Checks $PR_CHECKS_URL"
               exit 0
             fi
             sleep 10
           done
 
           echo "::error::No CI / PR Checks run found for head $SHA (PR #$PR_NUMBER): CI has not run on this head. Push again or re-run the workflows."
+          echo "Neither source held a pull_request CI / PR Checks run: check-runs=$CHECK_COUNT, run list=$LIST_COUNT."
           exit 1
