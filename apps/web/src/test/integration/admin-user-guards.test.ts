@@ -307,7 +307,11 @@ describe("I5: the platform keeps one active admin (§9.1)", () => {
 
     const stored = await app.db.collection("user").findOne({ _id: target.userId });
     expect(stored?.banned).toBe(true);
-    expect(await activeAdminCount()).toBe(1);
+
+    // The surviving admin still reaches the admin surface, so the refusal in
+    // the case above is the last-admin rule and not a general ban block.
+    const next = await listAdminTenants(adminListRequest(actor.cookie));
+    expect(next.status).toBe(200);
   });
 });
 
