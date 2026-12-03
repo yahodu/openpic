@@ -21,6 +21,11 @@ import type { MessageTransport } from "@/server/notifications/message-transport"
 import { createRateLimiter } from "@/server/rate-limit";
 
 import { assertTrustedCallback } from "./callback-url";
+import {
+  auditImpersonationStart,
+  IMPERSONATION_SESSION_SECONDS,
+  refusePluginRoleGrant,
+} from "./admin-policy";
 import { buildCookieOptions } from "./cookies";
 import { createIdentityDatabaseHooks } from "./identity-lifecycle";
 import type { ClaimAttendeeSession, EmitDomainEvent } from "./identity-hooks";
@@ -147,6 +152,10 @@ export function createAuth(options: CreateAuthOptions): AuthLike {
   const rateLimitHook = createRateLimitHook({ rateLimiter, salt });
 
   const before = createAuthMiddleware(async (ctx) => {
+    // §9.2: the invitation flow is the only path to the platform role, so the
+    // admin plugin's role-granting verbs are refused for every caller.
+    refusePluginRoleGrant(ctx);
+
     await rateLimitHook(ctx);
 
     assertTrustedCallback(ctx, trustedOrigins);
@@ -167,6 +176,10 @@ export function createAuth(options: CreateAuthOptions): AuthLike {
   const after = createAuthMiddleware(async (ctx) => {
     const twoFactorResult = await runTwoFactorAfterHook(ctx, sender);
     if (twoFactorResult !== undefined) return twoFactorResult;
+
+    // §9.1: an impersonation start is audited, and its session is the
+    // 30-minute one the plugin was configured with.
+    await auditImpersonationStart(ctx);
 
     // A swallowed transport failure from a plugin send callback is surfaced here
     // as the retryable 503 Better Auth would otherwise never return (OP-95).
@@ -263,7 +276,7 @@ export function createAuth(options: CreateAuthOptions): AuthLike {
           },
         },
       }),
-      admin(),
+      admin({ impersonationSessionDuration: IMPERSONATION_SESSION_SECONDS }),
       // Mobile clients authenticate with `Authorization: Bearer <session token>`
       // (contract §0.3); the plugin converts that header into a session and
       // exposes the token on the sign-in response as `set-auth-token`. The guard

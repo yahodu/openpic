@@ -1,5 +1,6 @@
 import type {
   AccountErrorCode,
+  AdminErrorCode,
   AppErrorCode,
   AuthErrorCode,
   BillingErrorCode,
@@ -653,6 +654,29 @@ export const COMPLIANCE_ERROR_TRANSPORT: Readonly<Record<ComplianceErrorCode, Er
   };
 
 /**
+ * Transport for the admin-surface codes (contract §9.1, ADR-1006).
+ *
+ * Kept out of {@link ERROR_CATALOG} for the same reason as the tenancy and
+ * event tables: that table stays the exact base Appendix A copy.
+ * `reason_required` (`422`, non-retryable) is the one refusal for a destructive
+ * or financially material admin mutation whose `reason` is unusable, and
+ * `last_admin` (`409`, non-retryable) refuses a demotion or ban that would leave
+ * the platform with no active administrator (OP-143).
+ */
+export const ADMIN_ERROR_TRANSPORT: Readonly<Record<AdminErrorCode, ErrorCatalogEntry>> = {
+  reason_required: {
+    status: 422,
+    retryable: false,
+    message: "A reason of 1 to 500 characters is required for this action.",
+  },
+  last_admin: {
+    status: 409,
+    retryable: false,
+    message: "The platform must keep at least one active administrator.",
+  },
+};
+
+/**
  * Every client-facing code's transport: Appendix A first, then the pipeline,
  * auth, request-shape, internal, account, notification and tenancy tables.
  */
@@ -673,6 +697,7 @@ const TRANSPORT: Readonly<Record<AppErrorCode, ErrorCatalogEntry>> = {
   ...CONSENT_ERROR_TRANSPORT,
   ...SELFIE_ERROR_TRANSPORT,
   ...COMPLIANCE_ERROR_TRANSPORT,
+  ...ADMIN_ERROR_TRANSPORT,
 };
 
 /**

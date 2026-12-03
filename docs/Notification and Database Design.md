@@ -2029,11 +2029,18 @@ One row per (notification, channel) attempt — **including skips**.
 
 ```js
 { actor: { kind: "user" | "admin" | "system", id, ipHash, uaHash },
-  action: "plan.price.updated" | "member.removed" | "member.role_changed" | "subscription.downgraded" | "dsr.executed",
-  target: { kind: "plan" | "event" | "user" | "subscription", id },
+  action: "plan.price.updated" | "member.removed" | "member.role_changed" | "subscription.downgraded" | "dsr.executed" | "admin.invitation.sent" | "admin.impersonation.started",
+  target: { kind: "plan" | "event" | "user" | "subscription" | "invitation", id },
   tenantId, before: {...}, after: {...},
   reason, at, expireAt }   // TTL 400 days
 ```
+
+An admin row names the durable fact its mutation created: a platform-admin invitation's
+`target.kind` is `invitation` (an invite may precede the invitee's account, so the
+invitation id is the only target that always exists) and a platform-level row carries
+no `tenantId`. **Two vocabularies, one letter apart:** the audit action is
+`admin.invitation.sent`, while the notification key the invitee receives stays
+`admin.invite.sent` — grep both before assuming one.
 
 **Indexes:** `{tenantId:1, at:-1}` · `{"actor.id":1, at:-1}` · `{"target.kind":1,"target.id":1, at:-1}` · `{action:1, at:-1}` · `{expireAt:1}` TTL 0
 

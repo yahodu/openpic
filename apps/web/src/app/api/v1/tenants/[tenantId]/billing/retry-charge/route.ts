@@ -47,7 +47,7 @@ function pollUrlFor(request: Request, tenantId: string): string {
 export const POST = defineRoute({
   route: "/api/v1/tenants/:tenantId/billing/retry-charge",
   response: retryChargeResponseSchema,
-  auth: (ctx, request) => userAuth()(ctx, request),
+  auth: (ctx, request) => userAuth({ blockImpersonation: true })(ctx, request),
   tenant: ownerOnlyTenant(),
   idempotency: idempotencyStage({ store: mongoIdempotencyStore(), required: true }),
   handler: async (ctx): Promise<{ status: number; body: RetryChargeResponse }> => {

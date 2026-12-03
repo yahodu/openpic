@@ -91,7 +91,7 @@ export const POST = defineRoute({
   route: "/api/v1/tenants/:tenantId/billing/addons",
   body: addonPurchaseRequestSchema,
   response: addonPurchaseResponseSchema,
-  auth: (ctx, request) => userAuth()(ctx, request),
+  auth: (ctx, request) => userAuth({ blockImpersonation: true })(ctx, request),
   tenant: ownerOnlyTenant(),
   idempotency: idempotencyStage({ store: mongoIdempotencyStore(), required: true }),
   handler: async (ctx) => {
