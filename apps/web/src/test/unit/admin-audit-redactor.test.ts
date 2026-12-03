@@ -44,7 +44,14 @@ import { REDACTED_AUDIT_VALUE, redactAuditSnapshot } from "@/server/admin/audit-
 const fakeSecret = (label: string): string =>
   `fixture-${createHash("sha256").update(label).digest("hex").slice(0, 16)}`;
 
-/** A credential-or-contact key and a representative value of that kind. */
+/**
+ * A credential-or-contact key and a representative value of that kind.
+ *
+ * The list pins the **bare** names ADR-1006 §D2 declares (`credential`, `phone`)
+ * as well as their compounds and separator/case variants: a matcher that only
+ * enumerated the compound forms would let a `credentials` / `phone` field land
+ * in `auditLogs` — a §0.15 contact leak this pack must see.
+ */
 const SENSITIVE_KEYS: ReadonlyArray<readonly [string, unknown]> = [
   ["token", fakeSecret("token")],
   ["tokenHash", fakeSecret("tokenHash")],
@@ -55,14 +62,20 @@ const SENSITIVE_KEYS: ReadonlyArray<readonly [string, unknown]> = [
   ["webhookSecret", fakeSecret("webhookSecret")],
   ["password", fakeSecret("password")],
   ["passwordHash", fakeSecret("passwordHash")],
+  ["credential", fakeSecret("credential")],
+  ["credentials", fakeSecret("credentials")],
+  ["credentialId", fakeSecret("credentialId")],
+  ["Credential-Id", fakeSecret("credentialId")],
   ["apiKey", fakeSecret("apiKey")],
   ["authorization", fakeSecret("authorization")],
   ["cookie", fakeSecret("cookie")],
   ["otp", fakeSecret("otp")],
   ["otpCode", fakeSecret("otpCode")],
   ["email", fakeSecret("email")],
+  ["phone", "+919****3210"],
   ["phoneNumber", fakeSecret("phoneNumber")],
   ["phoneE164", "+919****3210"],
+  ["PHONE", "+919****3210"],
   ["contact", fakeSecret("contact")],
   ["faceVector", fakeSecret("faceVector")],
   ["faceEmbedding", fakeSecret("faceEmbedding")],
@@ -187,5 +200,86 @@ describe("U2: the before/after audit redactor (§9.1, §0.15)", () => {
     ["a null snapshot", null],
   ])("answers an empty object for %s", (_label, value) => {
     expect(redactAuditSnapshot(value)).toEqual({});
+  });
+});
+
+/**
+ * Characterization pin — the matcher is a key **fragment** match, so a key that
+ * merely contains a declared fragment is redacted whole.
+ *
+ * The direction is deliberate: `redactAuditSnapshot` trades an audit field for
+ * the guarantee that no credential or contact value reaches `auditLogs`
+ * (§0.15), and ADR-1006 §D2 makes only the operational survivor list (`id`,
+ * `status`, `platformRole`, `planKey`, `eventKey`, `version`, `reason`) a
+ * contract — the naivety of the matcher is not. The rows below therefore pass
+ * against the shipped module on purpose: this is a **characterization pack, not
+ * a RED**, and no GREEN sibling is owed.
+ *
+ * They exist so that a later **narrowing** of the rule (match whole tokens only)
+ * is a visible, deliberate, test-first change — it must edit this block — rather
+ * than a silent change in what an auditor can read. The fields a narrowing would
+ * recover are the operational timestamps (`emailVerifiedAt`,
+ * `phoneVerifiedAt`), the non-sensitive compounds (`phonebookLabel`,
+ * `contactPreference`) and the nested verification flag (`emailVerified`).
+ */
+describe("U2: the fail-safe substring rule redacts look-alikes whole (characterization pin)", () => {
+  /** Operational timestamps whose key contains the declared `email` / `phone`. */
+  const LOOK_ALIKE_TIMESTAMPS: ReadonlyArray<readonly [string, string]> = [
+    ["emailVerifiedAt", "2026-12-03T10:00:00Z"],
+    ["phoneVerifiedAt", "2026-12-03T10:05:00Z"],
+  ];
+
+  /** Non-sensitive compounds whose key contains the declared `phone` / `contact`. */
+  const LOOK_ALIKE_COMPOUNDS: ReadonlyArray<readonly [string, string]> = [
+    ["phonebookLabel", "support"],
+    ["contactPreference", "sms"],
+  ];
+
+  it.each(LOOK_ALIKE_TIMESTAMPS)(
+    "redacts the operational timestamp %s because its key contains a declared fragment",
+    (key, value) => {
+      const redacted = redactAuditSnapshot({ [key]: value });
+
+      expect(redacted).toEqual({ [key]: REDACTED_AUDIT_VALUE });
+    }
+  );
+
+  it.each(LOOK_ALIKE_COMPOUNDS)(
+    "redacts the non-sensitive compound %s because its key contains a declared fragment",
+    (key, value) => {
+      const redacted = redactAuditSnapshot({ [key]: value });
+
+      expect(redacted).toEqual({ [key]: REDACTED_AUDIT_VALUE });
+    }
+  );
+
+  it("redacts a nested verification flag and keeps its operational sibling", () => {
+    const redacted = redactAuditSnapshot({
+      user: { email: "buck@example.com", emailVerified: true, status: "active" },
+    });
+
+    expect(redacted).toEqual({
+      user: {
+        email: REDACTED_AUDIT_VALUE,
+        emailVerified: REDACTED_AUDIT_VALUE,
+        status: "active",
+      },
+    });
+  });
+
+  it("keeps a key that contains no declared fragment, even beside a look-alike", () => {
+    const redacted = redactAuditSnapshot({
+      emailVerifiedAt: "2026-12-03T10:00:00Z",
+      verifiedAt: "2026-12-03T10:00:00Z",
+      mailboxCount: 3,
+      locale: "en-GB",
+    });
+
+    expect(redacted).toEqual({
+      emailVerifiedAt: REDACTED_AUDIT_VALUE,
+      verifiedAt: "2026-12-03T10:00:00Z",
+      mailboxCount: 3,
+      locale: "en-GB",
+    });
   });
 });
