@@ -214,3 +214,58 @@ admin-plan codes table the way `ADMIN_ERROR_CODES` was appended in ADR-1006
   takes — a feed row written in the mutation, or the fan-out with a template —
   the audience rule (other active admins, never the actor) is now pinned, so a
   later "simplification" that notifies every admin reds immediately.
+
+## Sign-off (GREEN, card `t_9835b97c`)
+
+The five spec files are byte-identical to the RED head (`59ce36dc`); the GREEN
+adds two pure modules, two route modules (four handlers), two client-facing
+codes and the registry/OpenAPI entries.
+
+- **D1** — `@/server/admin/plan-version` compares the maps key-by-key and each
+  spec field-by-field; `enabled` is compared as a value, so absent ≠ `false`.
+  No `JSON.stringify`, no reference check.
+- **D2** — `@/server/admin/price-patch` returns the writable subset or a
+  refusal; `amountMinor` outranks everything, unknown/wrong-typed fields are
+  named in ascending order, an empty subset is `validation_failed`. Strings
+  reach the whitelist only when the body schema could not coerce them.
+- **D3/D4** — The plan PATCH reads the plan, then evaluates `If-Match` against
+  `strongETag(version)` (`428` when absent, `412` with `details.currentETag`
+  when stale); the version moves only when `entitlementsChanged` says so, and
+  an absent body field is never written. The price PATCH maps the whitelist
+  onto `prices.$.active`/`prices.$.validUntil`, so no amount and no
+  `plans.version` is touched.
+- **D5** — The grant POST inserts one `entitlementGrants` row tenant-scoped by
+  the `tenants` document's hex id, with `createdByUserId` as an `ObjectId`; the
+  revoke sets `validUntil = now` (no `updatedAt`, which schema §14.2 does not
+  declare) and answers `200 {id, validUntil}`.
+- **D6** — The plan `DELETE` handler exists to refuse: `422
+plan_deletion_forbidden` with `details.activeSubscriptionCount` counted over
+  `activePlanKey` excluding `cancelled` rows.
+- **D7** — The PATCH writes the `admin.plan.modified` in-app rows itself, in the
+  mutation's transaction, for the ids the shipped
+  `listPlatformAdminUserIds()` port resolves minus the actor. The rows carry
+  `typeKey`, severity, a non-empty `title`/`body` and `tenantId: null` (the feed
+  projection already tolerates a platform-scope row). The unconditional
+  `runNotificationFanOut` drain in the spec is a no-op over this shape.
+- **D8** — `ADMIN_PLAN_ERROR_CODES` is appended to the client enum and to
+  `AppErrorCode`, with `ADMIN_PLAN_ERROR_TRANSPORT` supplying both `422`s; the
+  base `ERROR_CATALOG` is untouched.
+- **Additive union widenings, no behaviour change.** `AuditTargetKind` and
+  `AdminMutationTarget.kind` gain `plan`.
+- **Projection.** The admin plan/price responses serve the **stored** document
+  (schema §14.1), lifecycle fields and `prices[].externalRefs` included, per the
+  orchestrator's F1 decision (`t_c79c58eb`); the driver `_id` is stripped by
+  `planSchema`/`priceSchema`. The public `GET /api/v1/plans` strip is untouched.
+- **Registration and OpenAPI.** Four route entries (`auth: admin`, rate class
+  `admin`, section `§9.3`) and the regenerated `docs/openapi.json`.
+- **Not built by this card (no pin):** `GET /admin/plans`, `POST /admin/plans`
+  and `POST /admin/plans/{key}/prices` have no spec in this pack, so they are
+  left to the card that pins them; the plan list's §9.3/§0.15 question is now
+  answered by the same F1 decision, so that pin can be written without a
+  dispute.
+
+Measured at the GREEN head: focused unit `38 passed (38)`; focused integration
+`13 + 8 + 3` (`admin-plan-pricing`, `admin-entitlement-grants`,
+`admin-plan-modified-notification`), 24 passed; full unit `231 passed (231)`
+files, `4191 passed | 3 skipped`; typecheck, `eslint` and
+`prettier --check` clean on the touched files.

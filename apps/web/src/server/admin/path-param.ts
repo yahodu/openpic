@@ -30,3 +30,24 @@ export function pathObjectId(request: Request, fromEnd = 0): ObjectId {
   }
   return new ObjectId(raw);
 }
+
+/**
+ * Read a string path parameter (a plan or price key).
+ *
+ * @param request - The inbound request.
+ * @param fromEnd - `0` for the last segment, `1` for the one before it.
+ * @returns The decoded segment.
+ * @throws {AppError} `not_found` (`404`) when the segment is absent.
+ */
+export function pathSegment(request: Request, fromEnd = 0): string {
+  const segments = new URL(request.url).pathname.split("/").filter((segment) => segment !== "");
+  const raw = segments[segments.length - 1 - fromEnd] ?? "";
+  if (raw === "") {
+    throw appError("not_found");
+  }
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    throw appError("not_found");
+  }
+}
