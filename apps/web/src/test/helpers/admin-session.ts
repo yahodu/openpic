@@ -72,7 +72,7 @@ export async function promoteToPlatformAdmin(
  * Mark the caller's live sessions as having passed the second factor.
  *
  * The per-session fact is what the `admin` label reads *in addition to* the
- * account flag (ADR-0025 §4): a session minted before 2FA was enrolled keeps
+ * account flag (§0.3's second clause): a session minted before 2FA was enrolled keeps
  * `twoFactorVerified: false` and must still deny.
  *
  * @param app - The booted test application.

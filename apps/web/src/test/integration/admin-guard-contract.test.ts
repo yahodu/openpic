@@ -139,7 +139,7 @@ describe("I1: the admin auth label (§0.3, §9.1)", () => {
   it("I1: refuses an admin whose own session never passed the second factor", async () => {
     const admin = await signInPlatformAdmin(app, "op143-i1-stale-session", { twoFactor: false });
     // The account enrols, but the session minted before enrolment keeps
-    // `twoFactorVerified: false` (ADR-0025 §4).
+    // `twoFactorVerified: false` (the shipped per-session fact).
     await promoteToPlatformAdmin(app, admin.userId, { twoFactor: true });
 
     const response = await createAdminInvitation(
