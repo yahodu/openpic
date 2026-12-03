@@ -1,6 +1,7 @@
 import type {
   AccountErrorCode,
   AdminErrorCode,
+  AdminNotificationErrorCode,
   AdminPlanErrorCode,
   AppErrorCode,
   AuthErrorCode,
@@ -700,6 +701,30 @@ export const ADMIN_PLAN_ERROR_TRANSPORT: Readonly<Record<AdminPlanErrorCode, Err
 };
 
 /**
+ * Transport for the admin notification-console codes (contract §9.4, ADR-1010).
+ *
+ * Kept out of {@link ERROR_CATALOG} for the same reason as the admin and pricing
+ * tables: it stays the exact base Appendix A copy. Both are `422`,
+ * non-retryable — `template_variable_mismatch` carries `details { missing,
+ * unused }` and `test_send_self_only` refuses any destination but the acting
+ * admin's own verified contact.
+ */
+export const ADMIN_NOTIFICATION_ERROR_TRANSPORT: Readonly<
+  Record<AdminNotificationErrorCode, ErrorCatalogEntry>
+> = {
+  template_variable_mismatch: {
+    status: 422,
+    retryable: false,
+    message: "The declared variables do not match the placeholders the template uses.",
+  },
+  test_send_self_only: {
+    status: 422,
+    retryable: false,
+    message: "A test send can only reach the acting administrator's own contact.",
+  },
+};
+
+/**
  * Every client-facing code's transport: Appendix A first, then the pipeline,
  * auth, request-shape, internal, account, notification and tenancy tables.
  */
@@ -722,6 +747,7 @@ const TRANSPORT: Readonly<Record<AppErrorCode, ErrorCatalogEntry>> = {
   ...COMPLIANCE_ERROR_TRANSPORT,
   ...ADMIN_ERROR_TRANSPORT,
   ...ADMIN_PLAN_ERROR_TRANSPORT,
+  ...ADMIN_NOTIFICATION_ERROR_TRANSPORT,
 };
 
 /**

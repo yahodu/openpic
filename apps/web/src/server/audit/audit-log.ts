@@ -74,7 +74,14 @@ export interface AuditAdminActor {
 export type AuditActor = AuditUserActor | AuditSystemActor | AuditAdminActor;
 
 /** The durable fact a row names (`user`, `subscription`, `invitation`, `tenant`, `plan`). */
-export type AuditTargetKind = "user" | "subscription" | "invitation" | "tenant" | "plan";
+export type AuditTargetKind =
+  | "user"
+  | "subscription"
+  | "invitation"
+  | "tenant"
+  | "plan"
+  | "notification_type"
+  | "notification_template";
 
 /** One `auditLogs` document, minus the two instants the writer stamps (§D2). */
 export interface AuditLogEntry {

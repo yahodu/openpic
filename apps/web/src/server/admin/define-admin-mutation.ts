@@ -39,7 +39,14 @@ import { validateAdminReason } from "./reason";
 
 /** The audit target an admin mutation names; the invitation id, never an invitee. */
 export interface AdminMutationTarget {
-  readonly kind: "user" | "subscription" | "invitation" | "tenant" | "plan";
+  readonly kind:
+    | "user"
+    | "subscription"
+    | "invitation"
+    | "tenant"
+    | "plan"
+    | "notification_type"
+    | "notification_template";
   readonly id: string;
 }
 
@@ -56,6 +63,8 @@ export interface AdminMutationOutcome<TResponse> {
   readonly target?: AdminMutationTarget;
   /** The wire status; `200` unless the mutation creates a resource (`201`). */
   readonly status?: number;
+  /** Extra response headers (a `201` carries its `Location`). */
+  readonly headers?: Record<string, string>;
   /** The audit action, when the mutation's own verb is finer than the declaration's. */
   readonly action?: `admin.${string}`;
 }
@@ -168,6 +177,7 @@ export function defineAdminMutation<TBody, TResponse>(
         body: TResponse;
         target: AdminMutationTarget;
         status: number | undefined;
+        headers: Record<string, string> | undefined;
         action: `admin.${string}`;
       }> =>
         withTransaction(async (session) => {
@@ -195,7 +205,13 @@ export function defineAdminMutation<TBody, TResponse>(
             ...(reason === null ? {} : { reason }),
           });
 
-          return { body: result.body, target, status: result.status, action };
+          return {
+            body: result.body,
+            target,
+            status: result.status,
+            headers: result.headers,
+            action,
+          };
         });
 
       const outcome = declaration.serialise === true ? await withAdminRosterLock(run) : await run();
@@ -210,6 +226,7 @@ export function defineAdminMutation<TBody, TResponse>(
       return {
         body: outcome.body,
         ...(outcome.status === undefined ? {} : { status: outcome.status }),
+        ...(outcome.headers === undefined ? {} : { headers: outcome.headers }),
       };
     },
   });

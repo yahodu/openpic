@@ -421,6 +421,25 @@ export const ADMIN_PLAN_ERROR_CODES = [
 export type AdminPlanErrorCode = (typeof ADMIN_PLAN_ERROR_CODES)[number];
 
 /**
+ * Admin notification-console codes (contract §9.4, Appendix A.8).
+ *
+ * `template_variable_mismatch` (`422`, `{ missing, unused }`) refuses a template
+ * save whose `variables[]` disagree with the copy, and `test_send_self_only`
+ * (`422`) refuses a test send addressed to anyone but the acting admin. Neither
+ * is a member of {@link ERROR_CODES}, which the server error catalogue pins to
+ * exactly the base Appendix A table, so both are appended to the client-facing
+ * enum and transported from their own table (OP-146, ADR-1010). Append-only,
+ * like every other code.
+ */
+export const ADMIN_NOTIFICATION_ERROR_CODES = [
+  "template_variable_mismatch",
+  "test_send_self_only",
+] as const;
+
+/** A member of the closed {@link ADMIN_NOTIFICATION_ERROR_CODES} set. */
+export type AdminNotificationErrorCode = (typeof ADMIN_NOTIFICATION_ERROR_CODES)[number];
+
+/**
  * Codes a shared pipeline stage emits whose HTTP transport is defined by the
  * stage's own story (API contract §0.9) rather than by Appendix A.
  *
@@ -494,6 +513,7 @@ export const API_ERROR_CODES = [
   ...COMPLIANCE_ERROR_CODES,
   ...ADMIN_ERROR_CODES,
   ...ADMIN_PLAN_ERROR_CODES,
+  ...ADMIN_NOTIFICATION_ERROR_CODES,
 ] as const;
 
 /** A member of the {@link API_ERROR_CODES} set. */
@@ -522,7 +542,8 @@ export type AppErrorCode =
   | SelfieErrorCode
   | ComplianceErrorCode
   | AdminErrorCode
-  | AdminPlanErrorCode;
+  | AdminPlanErrorCode
+  | AdminNotificationErrorCode;
 
 /** Zod enum mirroring {@link API_ERROR_CODES}, for validating `error.code`. */
 export const errorCodeSchema = z.enum(API_ERROR_CODES);
