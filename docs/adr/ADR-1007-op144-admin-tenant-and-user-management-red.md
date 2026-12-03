@@ -13,7 +13,20 @@
   `apps/web/src/test/unit/admin-tenant-status.test.ts`,
   `apps/web/src/test/integration/admin-tenant-management.test.ts`,
   `apps/web/src/test/integration/admin-user-management.test.ts`,
-  `apps/web/src/test/integration/admin-user-guards.test.ts`
+  `apps/web/src/test/integration/admin-user-guards.test.ts`,
+  `apps/web/src/app/api/v1/admin/tenants/route.ts`,
+  `apps/web/src/app/api/v1/admin/tenants/[tenantId]/route.ts`,
+  `apps/web/src/app/api/v1/admin/users/route.ts`,
+  `apps/web/src/app/api/v1/admin/users/[userId]/route.ts`,
+  `apps/web/src/app/api/v1/admin/users/[userId]/ban/route.ts`,
+  `apps/web/src/app/api/v1/admin/users/[userId]/unban/route.ts`,
+  `apps/web/src/server/admin/search-query.ts`,
+  `apps/web/src/server/admin/tenant-status.ts`,
+  `apps/web/src/server/admin/path-param.ts`,
+  `apps/web/src/server/admin/tenant-dto.ts`,
+  `apps/web/src/server/admin/user-dto.ts`,
+  `apps/web/src/server/admin/define-admin-mutation.ts`,
+  `apps/web/src/server/admin/last-admin.ts`
 
 ## Context
 
