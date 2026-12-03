@@ -151,6 +151,18 @@ import {
  *      source could not be read, the list held no run — so no line may report
  *      the fabricated zero, in either word order (`check-runs=0` or
  *      `0 check runs`; card `t_d47dab79`).
+ *   J. the **pass** arm's count spelling: the same refused fresh read as case H,
+ *      with the retained list holding both workflows, must pass **and** attribute
+ *      the check-runs source with a value that is not a number — a fabricated
+ *      `check-runs=0` beside a `::warning::` reads as evidence of absence, which
+ *      is the defect case I pins on the fail arm and the review of #1063 measured
+ *      as still open on the pass arm (finding L2).
+ *   K. a **transport** failure of the fresh read: `curl` exits 7 with no body and
+ *      a `-w` status of `000` (measured: real `curl` prints `000` for
+ *      `%{http_code}` on a connect failure), so the status must be recorded
+ *      **once** — `HTTP 000`, never the doubled `HTTP 000000` that the
+ *      `|| printf '000'` fallback produced beside `-w` — and the guard must warn
+ *      once and pass on the retained list (card `t_1fdc1767`, finding L3).
  *
  * **Log contract on the two paths.** A pass (cases A, E and G) must print the
  * run URL of each workflow it accepted (`…/actions/runs/<id>` for `CI` and for
@@ -845,14 +857,31 @@ const EMPTY_PAGE = json({ total_count: 0 });
  * second on, counting invocations in `$STUB_DIR`. Case G uses it to hold the
  * poll's second pass responsible; every other case leaves it empty and gets the
  * plain stub, unchanged.
+ *
+ * `failTransport` names answers that fail **below** HTTP: the stub exits `7`
+ * (curl's "could not connect" status) with no body, empties the `-o` file, and
+ * prints `-w`'s format with `000` for `%{http_code}` — measured real-curl
+ * behaviour for a dead endpoint. The response's own `status` and `body` are
+ * ignored on that arm, so the case cannot accidentally read a body where a
+ * transport failure happened. Case K uses it; every other case leaves it empty.
  */
 function curlStub(
   responses: readonly StubResponse[],
-  emptyFirstAttempt: readonly string[] = []
+  emptyFirstAttempt: readonly string[] = [],
+  failTransport: readonly string[] = []
 ): string {
   const arms = responses.map((response, index) => {
     const status = String(response.status ?? 200);
     const body = shellWord(response.body);
+    if (failTransport.includes(response.url)) {
+      return [
+        `  *${shellWord(response.url)}*)`,
+        "    status=000",
+        '    body=""',
+        "    transport_fail=1",
+        "    ;;",
+      ].join("\n");
+    }
     if (!emptyFirstAttempt.includes(response.url)) {
       return [
         `  *${shellWord(response.url)}*)`,
@@ -904,6 +933,7 @@ function curlStub(
     "  shift",
     "done",
     "status=404",
+    "transport_fail=0",
     `body=${shellWord(json({ message: "Not Found", status: "404" }))}`,
     'case "$url" in',
     ...arms,
@@ -923,6 +953,11 @@ function curlStub(
     "fi",
     'if [ "$status" -ge 400 ] && { [ "$fail" -eq 1 ] || [ "$fail_with_body" -eq 1 ]; }; then',
     "  exit 22",
+    "fi",
+    'if [ "$transport_fail" -eq 1 ]; then',
+    "  # A transport failure carries no HTTP status: curl exits 7, the body is",
+    "  # empty, and -w has already printed 000 for %{http_code}.",
+    "  exit 7",
     "fi",
     "exit 0",
   ].join("\n");
@@ -964,17 +999,30 @@ function lineReportsUnreadableCheckRuns(output: string, annotation?: string): bo
 }
 
 /**
+ * `true` when some single line of `output` attributes the check-runs source with
+ * a value that is **not** a number — the pass-line spelling of a source that
+ * could not be read (`check-runs=unreadable`, `check-runs: n/a`, …). The token
+ * itself is free; what is pinned is that the source is *attributed* and that the
+ * attribution is not a count, so a fabricated `check-runs=0` fails it.
+ */
+function lineAttributesUnreadableCheckRuns(output: string): boolean {
+  return output.split("\n").some((line) => /check[- ]?runs?\s*[=:]\s*(?!\d)\S/i.test(line));
+}
+
+/**
  * Execute the guard's **real** `run:` body against the stubbed API.
  *
  * The body is extracted from the shipped workflow (never copied), written to a
  * temp file, and run with `bash` under `PATH=<tmp>/bin:$PATH` where `curl` and
  * `sleep` are stubs. `REPO`, `SHA` and `TOKEN` are the only variables the guard
  * is given, mirroring the step's `env:` map; `STUB_DIR` points the counter-gated
- * `curl` (case G) at the fixture directory.
+ * `curl` (case G) at the fixture directory. `failTransport` is handed to
+ * {@link curlStub} (case K): the named answers fail at the transport layer.
  */
 function runGuardScript(
   responses: readonly StubResponse[],
-  emptyFirstAttempt: readonly string[] = []
+  emptyFirstAttempt: readonly string[] = [],
+  failTransport: readonly string[] = []
 ): GuardRun {
   const source = loadCiEvidenceGuardSource(join(repoRoot, ".github/workflows"));
   if (source === null) {
@@ -995,7 +1043,7 @@ function runGuardScript(
   writeFileSync(scriptPath, body);
 
   const stubs: [string, string][] = [
-    ["curl", curlStub(responses, emptyFirstAttempt)],
+    ["curl", curlStub(responses, emptyFirstAttempt, failTransport)],
     ["sleep", SLEEP_STUB],
   ];
   for (const [name, contents] of stubs) {
@@ -1304,6 +1352,105 @@ describe("the guard's absence check, executed against a stubbed GitHub API", () 
       lineNamesSourceCount(run.stdout, /\blist\b|actions\/runs/i, 1),
       `the fail log must attribute the retained list's count (1):\n${describeRun(run)}`
     ).toBe(true);
+  });
+
+  it("attributes the pass line's unreadable check-runs source as a non-count, never as zero", () => {
+    // Arrange — case H's head: the fresh read is refused (403, no `total_count`)
+    // while the retained run list holds both workflows at the head, so the
+    // guard passes on that evidence.
+    const run = runGuardScript([
+      ...mergeablePullResponses(),
+      forbiddenCheckRunsResponse(),
+      {
+        url: `/actions/runs?head_sha=${HEAD_SHA}`,
+        body: json({
+          total_count: 2,
+          workflow_runs: [runObject("CI", 333), runObject("PR Checks", 444)],
+        }),
+      },
+    ]);
+
+    // Assert — the verdict and the warning are case H's.
+    expect(run.status, describeRun(run)).toBe(0);
+    expect(
+      lineReportsUnreadableCheckRuns(run.stdout, "::warning::"),
+      `the pass log must warn, naming the source and the body's message:\n${describeRun(run)}`
+    ).toBe(true);
+    expect(run.stdout).toContain("/actions/runs/333");
+    expect(run.stdout).toContain("/actions/runs/444");
+    // The pass line must attribute the source as unreadable — not as a count.
+    expect(
+      lineAttributesUnreadableCheckRuns(run.stdout),
+      `the pass log must attribute the check-runs source with a non-numeric value:\n${describeRun(
+        run
+      )}`
+    ).toBe(true);
+    // The fabricated zero is the defect itself: `check-runs=0` beside a
+    // `::warning::` reads as evidence of absence, in either word order.
+    expect(
+      run.stdout,
+      `the pass log must not present the refused read as "check-runs=0":\n${describeRun(run)}`
+    ).not.toMatch(ZERO_CHECK_RUNS_CLAIM);
+    expect(
+      run.stdout,
+      `the pass log must not present the refused read as "0 check runs":\n${describeRun(run)}`
+    ).not.toMatch(ZERO_CHECK_RUNS_WORD_ORDER_CLAIM);
+  });
+
+  it("warns once with a single 000 status and passes when the check-runs read fails at the transport layer", () => {
+    // Arrange — the fresh read dies below HTTP: curl exits 7 with no body and a
+    // `-w` status of `000` (measured on a dead endpoint), so the guard has no
+    // body to parse and must not print the status twice. The retained run list
+    // still holds both workflows at the head, so the verdict stays 0.
+    const freshSourceUrl = `/commits/${HEAD_SHA}/check-runs`;
+    const run = runGuardScript(
+      [
+        ...mergeablePullResponses(),
+        { url: freshSourceUrl, body: "" },
+        {
+          url: `/actions/runs?head_sha=${HEAD_SHA}`,
+          body: json({
+            total_count: 2,
+            workflow_runs: [runObject("CI", 333), runObject("PR Checks", 444)],
+          }),
+        },
+      ],
+      [],
+      [freshSourceUrl]
+    );
+
+    // Assert — a transport failure is not evidence of absence.
+    expect(run.status, describeRun(run)).toBe(0);
+    // Exactly one warning reports the one unreadable source, and it names it.
+    const warnings = run.stdout.split("\n").filter((line) => line.includes("::warning::"));
+    expect(
+      warnings,
+      `exactly one warning must report the transport failure:\n${describeRun(run)}`
+    ).toHaveLength(1);
+    const [warning] = warnings;
+    expect(
+      warning ?? "",
+      `the warning must name the check-runs source:\n${describeRun(run)}`
+    ).toMatch(/check[- ]?runs/i);
+    // The status is recorded exactly once: `HTTP 000`, never the doubled
+    // `HTTP 000000` that `-w` plus a `|| printf '000'` fallback produced.
+    expect(
+      warning ?? "",
+      `the warning must carry a single 000 status:\n${describeRun(run)}`
+    ).toMatch(/HTTP 000\b/);
+    expect(
+      run.stdout,
+      `the log must not print the status twice as "000000":\n${describeRun(run)}`
+    ).not.toContain("000000");
+    // And no zero-count claim anywhere: the read failed, it did not return zero.
+    expect(
+      run.stdout,
+      `the pass log must not present the failed read as "check-runs=0":\n${describeRun(run)}`
+    ).not.toMatch(ZERO_CHECK_RUNS_CLAIM);
+    expect(
+      run.stdout,
+      `the pass log must not present the failed read as "0 check runs":\n${describeRun(run)}`
+    ).not.toMatch(ZERO_CHECK_RUNS_WORD_ORDER_CLAIM);
   });
 });
 
