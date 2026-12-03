@@ -18,7 +18,7 @@
  *
  * ```
  * interface GateRuleParityIssue {
- *   code: "rule-drift" | "evidence-read-missing";
+ *   code: "rule-drift" | "evidence-read-missing" | "duplicate-g2-bullet";
  *   file: string;   // repo-relative POSIX path of the document that lacks it
  *   line: number;   // 1-based G2 bullet line; 0 when the document has none
  *   quoted: string; // the sentence (normalised) or transcript line as written
@@ -46,6 +46,23 @@
  * `CANCELLED`-superseded clause demands) and must define `SHA=` before it. The
  * read absent, or before its definition, is `evidence-read-missing` quoting the
  * offending line, or the nearest anchor when the line is gone.
+ *
+ * **Two shapes that read green without these pins** (both measured on the
+ * landing's bytes, card `t_6bff2cfd`):
+ *
+ *   - The read is recognised by its marker text alone, so the line a careless
+ *     comment-out edit leaves behind — `# gh api
+ *     "repos/yahodu/openpic-webapp/actions/runs?head_sha=$SHA" \` — satisfies
+ *     the rule although a shell comment reads no runs. A commented-out read is
+ *     `evidence-read-missing`, reported exactly like a deleted one (quoting the
+ *     rollup anchor), and the same document with the markers removed is green.
+ *   - Only the **first** `- **G2**` bullet is read, so a duplicated,
+ *     contradictory second bullet is invisible although the module's contract
+ *     speaks of *every* `- **G2**` bullet. A second bullet is
+ *     `duplicate-g2-bullet` against its own document and the extra bullet's
+ *     line, in the record and in §9.1 alike. `quoted` is deliberately left
+ *     unconstrained for this code: either the duplicated sentence or the bullet
+ *     line is a defensible report.
  *
  * **Ordering.** `issues` sort by `file`, then `line`, then `code`, then the
  * quoted text; `checked` by `file`, then `line`, then `statement`. The same bytes
@@ -126,23 +143,65 @@ const TRANSCRIPT_READ_FIRST = [
   TRANSCRIPT_LINES[1] ?? "",
 ];
 
+/**
+ * The transcript with the run-id read **commented out**: the shell lines are
+ * still on the page, each prefixed with `# `, which is what a careless
+ * comment-out edit leaves behind. The marker `actions/runs?head_sha=` is still
+ * in the fence, the read it names is not.
+ */
+const TRANSCRIPT_WITH_COMMENTED_READ = [
+  ...TRANSCRIPT_LINES.slice(0, 4),
+  ...TRANSCRIPT_LINES.slice(4).map((line) => `# ${line}`),
+];
+
+/** The clause a duplicated `- **G2**` bullet rewords, so the two copies disagree. */
+const DUPLICATE_CLAUSE_SENTENCE =
+  "A lander that relies on this quotes the superseding run id in the PR.";
+
+/** The sentences a duplicated `- **G2**` bullet states: the rule, one clause reworded. */
+const DUPLICATE_BULLET_SENTENCES = [
+  VERDICT_SENTENCE,
+  CANCELLED_SENTENCE,
+  DUPLICATE_CLAUSE_SENTENCE,
+];
+
 /** The 1-based line of the first line carrying `needle`; 0 when absent. */
 function lineOf(text: string, needle: string): number {
   const index = text.split("\n").findIndex((line) => line.includes(needle));
   return index + 1;
 }
 
+/** The 1-based line of the `occurrence`-th (1-based) line carrying `needle`; 0 when absent. */
+function nthLineOf(text: string, needle: string, occurrence: number): number {
+  const matching = text
+    .split("\n")
+    .flatMap((line, index) => (line.includes(needle) ? [index + 1] : []));
+  return matching[occurrence - 1] ?? 0;
+}
+
 /**
  * §9.1 as `docs/CONVENTIONS.md` writes it: the heading, the `- **G2**` bullet,
  * a `- **G3**` bullet to end it, then the fenced gate transcript.
+ *
+ * `duplicateG2` adds a second `- **G2**` bullet right after the first — the
+ * shape a copy-paste edit leaves when the bullet is duplicated instead of
+ * reworded.
  */
-function conventionsDocument(sentences: readonly string[], transcript: readonly string[]): string {
+function conventionsDocument(
+  sentences: readonly string[],
+  transcript: readonly string[],
+  duplicateG2?: readonly string[]
+): string {
+  const bullets = [`- **G2** ${sentences.join(" ")}`];
+  if (duplicateG2 !== undefined) {
+    bullets.push(`- **G2** ${duplicateG2.join(" ")}`);
+  }
   return [
     "### 9.1 The merge gate (ADR-0318)",
     "",
     "Before `gh pr merge`, evaluate these conditions against the PR's head SHA:",
     "",
-    `- **G2** ${sentences.join(" ")}`,
+    ...bullets,
     "- **G3** the gating name set is present on the head.",
     "",
     "```",
@@ -151,14 +210,23 @@ function conventionsDocument(sentences: readonly string[], transcript: readonly 
   ].join("\n");
 }
 
-/** `ADR-0318` §2 as the record writes it: one `- **G2**` line per bullet. */
-function recordDocument(sentences: readonly string[]): string {
-  return [
+/**
+ * `ADR-0318` §2 as the record writes it: one `- **G2**` line per bullet.
+ *
+ * `duplicateG2` appends a second `- **G2**` bullet after the conditions, which
+ * is what an edit that pastes the bullet twice leaves in the record.
+ */
+function recordDocument(sentences: readonly string[], duplicateG2?: readonly string[]): string {
+  const lines = [
     "### 2. The seven conditions",
     "",
     `- **G2** ${sentences.join(" ")}`,
     "- **G3** the gating name set is present on the head.",
-  ].join("\n");
+  ];
+  if (duplicateG2 !== undefined) {
+    lines.push(`- **G2** ${duplicateG2.join(" ")}`);
+  }
+  return lines.join("\n");
 }
 
 const CONVENTIONS_FILE = "docs/CONVENTIONS.md";
@@ -501,6 +569,135 @@ describe("checkGateRuleParity — the evidence read inside §9.1", () => {
         },
       ],
     });
+  });
+
+  it("reports evidence-read-missing when the run-id read is commented out", () => {
+    // Arrange — a comment-out edit leaves the shell lines in place behind a
+    // `# ` prefix. The marker text is still on the page, but a comment reads no
+    // runs, so the two run ids G2's prose demands cannot be produced.
+    const conventions = conventionsDocument(RULE_SENTENCES, TRANSCRIPT_WITH_COMMENTED_READ);
+
+    // Act
+    const report = checkGateRuleParity([
+      { path: CONVENTIONS_FILE, text: conventions },
+      { path: RECORD_FILE, text: recordDocument(RULE_SENTENCES) },
+    ]);
+
+    // Assert — the same report as a read that was deleted outright: the issue
+    // quotes the rollup anchor the run-id read exists to annotate.
+    expect(report).toEqual({
+      ok: false,
+      issues: [
+        {
+          code: "evidence-read-missing",
+          file: CONVENTIONS_FILE,
+          line: lineOf(conventions, "statusCheckRollup"),
+          quoted: 'gh pr view "$N" --json statusCheckRollup \\',
+        },
+      ],
+      checked: [
+        {
+          file: CONVENTIONS_FILE,
+          line: lineOf(conventions, "- **G2**"),
+          statement: "g2-rule",
+        },
+        {
+          file: RECORD_FILE,
+          line: lineOf(recordDocument(RULE_SENTENCES), "- **G2**"),
+          statement: "g2-rule",
+        },
+      ],
+    });
+  });
+
+  it("accepts the same transcript once the read is not commented out", () => {
+    // Arrange — the control for the case above: the same document, with the two
+    // `# ` prefixes absent. Nothing else differs, so the pin is about the
+    // comment marker and not about the document having changed otherwise.
+    const conventions = conventionsDocument(RULE_SENTENCES, TRANSCRIPT_LINES);
+
+    // Act
+    const report = checkGateRuleParity([
+      { path: CONVENTIONS_FILE, text: conventions },
+      { path: RECORD_FILE, text: recordDocument(RULE_SENTENCES) },
+    ]);
+
+    // Assert — the read is a statement the rule evaluated, at its own line.
+    expect(report).toEqual({
+      ok: true,
+      issues: [],
+      checked: [
+        {
+          file: CONVENTIONS_FILE,
+          line: lineOf(conventions, "- **G2**"),
+          statement: "g2-rule",
+        },
+        {
+          file: CONVENTIONS_FILE,
+          line: lineOf(conventions, "actions/runs?head_sha="),
+          statement: "evidence-read",
+        },
+        {
+          file: RECORD_FILE,
+          line: lineOf(recordDocument(RULE_SENTENCES), "- **G2**"),
+          statement: "g2-rule",
+        },
+      ],
+    });
+  });
+});
+
+describe("checkGateRuleParity — a second G2 bullet", () => {
+  it("reports duplicate-g2-bullet for a second bullet in the record", () => {
+    // Arrange — the record's §2 grows a second `- **G2**` bullet whose last
+    // clause is reworded, so the two copies of the rule disagree. Only the
+    // first bullet is read today, so the duplicate is invisible.
+    const record = recordDocument(RULE_SENTENCES, DUPLICATE_BULLET_SENTENCES);
+    const conventions = conventionsDocument(RULE_SENTENCES, TRANSCRIPT_LINES);
+    const duplicateLine = nthLineOf(record, "- **G2**", 2);
+
+    // Act
+    const report = checkGateRuleParity([
+      { path: CONVENTIONS_FILE, text: conventions },
+      { path: RECORD_FILE, text: record },
+    ]);
+
+    // Assert — exactly one defect, against the document that states the rule
+    // twice and the line of the extra bullet.
+    expect(report.issues.map((issue) => issue.code)).toContain("duplicate-g2-bullet");
+    expect(report.issues).toHaveLength(1);
+    expect(report.issues.map((issue) => [issue.file, issue.line])).toEqual([
+      [RECORD_FILE, duplicateLine],
+    ]);
+    expect(report.ok).toBe(false);
+  });
+
+  it("reports duplicate-g2-bullet for a second bullet in §9.1", () => {
+    // Arrange — the same duplicated bullet, this time in §9.1, right after the
+    // copy that still states the record's rule. Invariant (viii)'s count window
+    // does not read this bullet, so only this rule can catch it.
+    const conventions = conventionsDocument(
+      RULE_SENTENCES,
+      TRANSCRIPT_LINES,
+      DUPLICATE_BULLET_SENTENCES
+    );
+    const record = recordDocument(RULE_SENTENCES);
+    const duplicateLine = nthLineOf(conventions, "- **G2**", 2);
+
+    // Act
+    const report = checkGateRuleParity([
+      { path: CONVENTIONS_FILE, text: conventions },
+      { path: RECORD_FILE, text: record },
+    ]);
+
+    // Assert — exactly one defect, naming the document that restates the rule
+    // and the line of the extra bullet.
+    expect(report.issues.map((issue) => issue.code)).toContain("duplicate-g2-bullet");
+    expect(report.issues).toHaveLength(1);
+    expect(report.issues.map((issue) => [issue.file, issue.line])).toEqual([
+      [CONVENTIONS_FILE, duplicateLine],
+    ]);
+    expect(report.ok).toBe(false);
   });
 });
 

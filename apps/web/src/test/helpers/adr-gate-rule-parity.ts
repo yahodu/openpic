@@ -23,6 +23,16 @@
  * prose still demands two run ids and the clause becomes unverifiable with a
  * green suite.
  *
+ * **A comment is not evidence.** A transcript line whose trimmed text starts
+ * with `#` reads nothing: a comment-out edit leaves the marker text on the page
+ * behind a `# ` prefix, so the read, the `SHA=` definition and the absent-read
+ * anchor are all resolved against non-comment lines only.
+ *
+ * **A second bullet is a defect.** Each document is swept for every
+ * `- **G2**` bullet. The parity comparison uses the first, and each extra bullet
+ * is one `duplicate-g2-bullet` against its own document and its own line, so a
+ * pasted-twice bullet cannot hide behind the first.
+ *
  * **The two rules.**
  *
  * 1. **Parity of the G2 rule.** The `- **G2** …` bullet of §9.1 and the
@@ -47,9 +57,11 @@
  *    way the transcript cannot produce the run ids G2's prose demands.
  *
  * **What a report can be trusted to mean.** `checked` lists every statement the
- * rule evaluated — one entry per `- **G2**` bullet read and one per transcript
- * read — so a sweep that lost a document, a bullet or the transcript shows up as
- * a shorter list instead of as a silent green. `ok === (issues.length === 0)`,
+ * rule evaluated — one `g2-rule` entry per document that carries a `- **G2**`
+ * bullet (even when it carries several: only the bullet that was compared is a
+ * check) and one `evidence-read` entry per transcript read — so a sweep that
+ * lost a document, a bullet or the transcript shows up as a shorter list instead
+ * of as a silent green. `ok === (issues.length === 0)`,
  * and both lists are ordered by `file`, then `line`, then (`statement`/`code`),
  * then the quoted text, so the same bytes produce the same report whatever order
  * the files arrive in.
@@ -69,17 +81,21 @@ import { readTextFile } from "./adr-source-references.js";
  * `rule-drift` — one document states the G2 rule and the other does not state
  * the same sentence at the same position (or appends a sentence that is not a
  * measurement). `evidence-read-missing` — §9.1's gate transcript carries no
- * `actions/runs?head_sha=` read, or carries it before its `SHA=` definition, so
- * the run ids G2's prose demands cannot be produced. `file` names the document
- * that lacks the statement and `line` is its 1-based `- **G2**` bullet line (0
- * when that document carries no bullet at all), except for
+ * `actions/runs?head_sha=` read (a commented-out read is no read), or carries it
+ * before its `SHA=` definition, so the run ids G2's prose demands cannot be
+ * produced. `duplicate-g2-bullet` — the document carries a second `- **G2**`
+ * bullet beyond the first, which is the one compared; a duplicated,
+ * contradictory copy would otherwise sit in the document unread. `file` names
+ * the document that lacks the statement and `line` is its 1-based `- **G2**`
+ * bullet line (0 when that document carries no bullet at all), except for
  * `evidence-read-missing`, whose `file` is always §9.1's document and whose
  * `line` is the offending read line or, when the read is absent, the anchor
- * line that was quoted instead.
+ * line that was quoted instead, and for `duplicate-g2-bullet`, whose `line` is
+ * the extra bullet's own line.
  */
 export interface GateRuleParityIssue {
   /** The defect family; the discriminant for this issue family. */
-  code: "rule-drift" | "evidence-read-missing";
+  code: "rule-drift" | "evidence-read-missing" | "duplicate-g2-bullet";
 
   /** Repo-relative POSIX path of the document that lacks the statement. */
   file: string;
@@ -238,32 +254,31 @@ function sectionBoundsOf(
 }
 
 /**
- * The lines of the first `- **G2**` bullet inside a section: its own line plus
- * every indented continuation line, stopping at a blank line or the next block.
+ * Every `- **G2**` bullet inside a section, in document order: each bullet's own
+ * line plus every indented continuation line, stopping at a blank line or the
+ * next block.
  */
-function g2BulletLinesOf(
+function g2BulletsOf(
   lines: readonly string[],
   section: { readonly start: number; readonly end: number }
-): { readonly line: number; readonly parts: string[] } | null {
-  const start = lines.findIndex(
-    (line, index) => index >= section.start && index < section.end && G2_BULLET_PATTERN.test(line)
-  );
-  if (start < 0) {
-    return null;
-  }
-  const parts: string[] = [];
-  const first = lines[start];
-  if (first !== undefined) {
-    parts.push(first);
-  }
-  for (let index = start + 1; index < section.end; index += 1) {
-    const line = lines[index];
-    if (line === undefined || line.trim() === "" || BLOCK_START_PATTERN.test(line)) {
-      break;
+): { readonly line: number; readonly parts: string[] }[] {
+  const bullets: { readonly line: number; readonly parts: string[] }[] = [];
+  for (let start = section.start; start < section.end; start += 1) {
+    const first = lines[start];
+    if (first === undefined || !G2_BULLET_PATTERN.test(first)) {
+      continue;
     }
-    parts.push(line);
+    const parts: string[] = [first];
+    for (let index = start + 1; index < section.end; index += 1) {
+      const line = lines[index];
+      if (line === undefined || line.trim() === "" || BLOCK_START_PATTERN.test(line)) {
+        break;
+      }
+      parts.push(line);
+    }
+    bullets.push({ line: start + 1, parts });
   }
-  return { line: start + 1, parts };
+  return bullets;
 }
 
 /**
@@ -319,18 +334,23 @@ function transcriptLinesOf(
   return transcript;
 }
 
-/** The entry whose text carries `needle`, or `undefined`. */
+/** A shell comment inside the transcript reads nothing, so it is not evidence. */
+function isEvidenceLine(entry: TranscriptLine): boolean {
+  return !entry.text.trim().startsWith("#");
+}
+
+/** The entry whose text carries `needle`, or `undefined`; comments never match. */
 function firstLineCarrying(
   transcript: readonly TranscriptLine[],
   needle: string
 ): TranscriptLine | undefined {
-  return transcript.find((entry) => entry.text.includes(needle));
+  return transcript.find((entry) => isEvidenceLine(entry) && entry.text.includes(needle));
 }
 
 /**
  * The line an absent run-id read is reported against: the rollup read the
  * run-id read exists to annotate, then the `SHA=` definition, then the
- * transcript's first line, then the section's first line.
+ * transcript's first non-comment line, then the section's first line.
  */
 function anchorOf(
   transcript: readonly TranscriptLine[],
@@ -399,9 +419,29 @@ export function checkGateRuleParity(files: SourceFileText[]): GateRuleParityResu
   );
   const recordSection = sectionBoundsOf(recordLines, SECTION_HEADING[RECORD_PATH] ?? "");
 
-  const conventionsBullet =
-    conventionsSection === null ? null : g2BulletLinesOf(conventionsLines, conventionsSection);
-  const recordBullet = recordSection === null ? null : g2BulletLinesOf(recordLines, recordSection);
+  const conventionsBullets =
+    conventionsSection === null ? [] : g2BulletsOf(conventionsLines, conventionsSection);
+  const recordBullets = recordSection === null ? [] : g2BulletsOf(recordLines, recordSection);
+
+  const conventionsBullet = conventionsBullets[0] ?? null;
+  const recordBullet = recordBullets[0] ?? null;
+
+  for (const extra of conventionsBullets.slice(1)) {
+    issues.push({
+      code: "duplicate-g2-bullet",
+      file: conventionsPath,
+      line: extra.line,
+      quoted: normalizeBullet(extra.parts),
+    });
+  }
+  for (const extra of recordBullets.slice(1)) {
+    issues.push({
+      code: "duplicate-g2-bullet",
+      file: recordPath,
+      line: extra.line,
+      quoted: normalizeBullet(extra.parts),
+    });
+  }
 
   const conventionsSentences = sentencesOf(normalizeBullet(conventionsBullet?.parts ?? []));
   const recordSentences = sentencesOf(normalizeBullet(recordBullet?.parts ?? []));
@@ -468,7 +508,11 @@ export function checkGateRuleParity(files: SourceFileText[]): GateRuleParityResu
       const readLine = firstLineCarrying(transcript, RUN_ID_READ_MARKER);
       const shaLine = firstLineCarrying(transcript, SHA_DEFINITION_MARKER);
       if (readLine === undefined) {
-        const anchor = anchorOf(transcript, conventionsLines, conventionsSection.start);
+        const anchor = anchorOf(
+          transcript.filter(isEvidenceLine),
+          conventionsLines,
+          conventionsSection.start
+        );
         issues.push({
           code: "evidence-read-missing",
           file: conventionsPath,
