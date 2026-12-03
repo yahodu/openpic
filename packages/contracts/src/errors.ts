@@ -400,6 +400,27 @@ export const ADMIN_ERROR_CODES = ["reason_required", "last_admin"] as const;
 export type AdminErrorCode = (typeof ADMIN_ERROR_CODES)[number];
 
 /**
+ * Admin pricing-console codes (contract §9.3, Appendix A).
+ *
+ * `price_amount_immutable` (`422`) refuses a price patch that names
+ * `amountMinor` — a sold price is referenced by live subscriptions and
+ * historical invoices, so a price change is a new `priceKey` — and
+ * `plan_deletion_forbidden` (`422`, `{ activeSubscriptionCount }`) refuses the
+ * plan `DELETE` outright, because plans are retired with `active: false` and
+ * never deleted. Neither is a member of {@link ERROR_CODES}, which the server
+ * error catalogue pins to exactly the base Appendix A table, so both are
+ * appended to the client-facing enum and transported from their own table
+ * (OP-145, ADR-1008 §D8). Append-only, like every other code.
+ */
+export const ADMIN_PLAN_ERROR_CODES = [
+  "price_amount_immutable",
+  "plan_deletion_forbidden",
+] as const;
+
+/** A member of the closed {@link ADMIN_PLAN_ERROR_CODES} set. */
+export type AdminPlanErrorCode = (typeof ADMIN_PLAN_ERROR_CODES)[number];
+
+/**
  * Codes a shared pipeline stage emits whose HTTP transport is defined by the
  * stage's own story (API contract §0.9) rather than by Appendix A.
  *
@@ -472,6 +493,7 @@ export const API_ERROR_CODES = [
   ...SELFIE_ERROR_CODES,
   ...COMPLIANCE_ERROR_CODES,
   ...ADMIN_ERROR_CODES,
+  ...ADMIN_PLAN_ERROR_CODES,
 ] as const;
 
 /** A member of the {@link API_ERROR_CODES} set. */
@@ -499,7 +521,8 @@ export type AppErrorCode =
   | ConsentErrorCode
   | SelfieErrorCode
   | ComplianceErrorCode
-  | AdminErrorCode;
+  | AdminErrorCode
+  | AdminPlanErrorCode;
 
 /** Zod enum mirroring {@link API_ERROR_CODES}, for validating `error.code`. */
 export const errorCodeSchema = z.enum(API_ERROR_CODES);

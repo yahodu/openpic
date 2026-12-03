@@ -183,6 +183,45 @@ export const ROUTE_REGISTRY: readonly RouteRegistration[] = [
   // `admin-route-conformance.test.ts` holds every later admin route to the same
   // `admin` label, `admin` rate class and §9.x section.
   entry("/api/v1/admin/invitations", ["POST"], "admin", "admin", "required", "§9.2", true),
+  // OP-145 §9.3: the pricing console. Plans are policy that live subscriptions
+  // point at, so every route is an audited `admin` mutation; the plan DELETE
+  // exists only to refuse (§9.3 "Plans are never deleted").
+  entry(
+    "/api/v1/admin/plans/:planKey",
+    ["PATCH", "DELETE"],
+    "admin",
+    "admin",
+    "none",
+    "§9.3",
+    true
+  ),
+  entry(
+    "/api/v1/admin/plans/:planKey/prices/:priceKey",
+    ["PATCH"],
+    "admin",
+    "admin",
+    "none",
+    "§9.3",
+    true
+  ),
+  entry(
+    "/api/v1/admin/tenants/:tenantId/entitlement-grants",
+    ["POST"],
+    "admin",
+    "admin",
+    "none",
+    "§9.3",
+    true
+  ),
+  entry(
+    "/api/v1/admin/tenants/:tenantId/entitlement-grants/:grantId",
+    ["DELETE"],
+    "admin",
+    "admin",
+    "none",
+    "§9.3",
+    true
+  ),
   entry("/api/v1/admin/tenants", ["GET"], "admin", "admin", "none", "§9.2", false),
   entry(
     "/api/v1/admin/tenants/:tenantId",

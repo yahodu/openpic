@@ -1,6 +1,7 @@
 import type {
   AccountErrorCode,
   AdminErrorCode,
+  AdminPlanErrorCode,
   AppErrorCode,
   AuthErrorCode,
   BillingErrorCode,
@@ -677,6 +678,28 @@ export const ADMIN_ERROR_TRANSPORT: Readonly<Record<AdminErrorCode, ErrorCatalog
 };
 
 /**
+ * Transport for the admin pricing-console codes (contract §9.3, ADR-1008 §D8).
+ *
+ * Kept out of {@link ERROR_CATALOG} for the same reason as the admin table: it
+ * stays the exact base Appendix A copy. Both are `422`, non-retryable —
+ * `price_amount_immutable` refuses an in-place amount edit, and
+ * `plan_deletion_forbidden` refuses the plan `DELETE` and carries
+ * `details.activeSubscriptionCount`.
+ */
+export const ADMIN_PLAN_ERROR_TRANSPORT: Readonly<Record<AdminPlanErrorCode, ErrorCatalogEntry>> = {
+  price_amount_immutable: {
+    status: 422,
+    retryable: false,
+    message: "A price amount is immutable; add a new price instead.",
+  },
+  plan_deletion_forbidden: {
+    status: 422,
+    retryable: false,
+    message: "A plan cannot be deleted; set it inactive instead.",
+  },
+};
+
+/**
  * Every client-facing code's transport: Appendix A first, then the pipeline,
  * auth, request-shape, internal, account, notification and tenancy tables.
  */
@@ -698,6 +721,7 @@ const TRANSPORT: Readonly<Record<AppErrorCode, ErrorCatalogEntry>> = {
   ...SELFIE_ERROR_TRANSPORT,
   ...COMPLIANCE_ERROR_TRANSPORT,
   ...ADMIN_ERROR_TRANSPORT,
+  ...ADMIN_PLAN_ERROR_TRANSPORT,
 };
 
 /**
