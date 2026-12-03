@@ -1,3 +1,9 @@
+## [1.99.0](https://github.com/yahodu/openpic-webapp/compare/v1.98.0...v1.99.0) (2026-12-03)
+
+### Features
+
+- **admin:** OP-146 admin notification catalogue, templates, preview and test-send ([#1076](https://github.com/yahodu/openpic-webapp/issues/1076)) ([8a95921](https://github.com/yahodu/openpic-webapp/commit/8a9592122ec2088b0161d180b2351c7b625e233b))
+
 ## [1.98.0](https://github.com/yahodu/openpic-webapp/compare/v1.97.0...v1.98.0) (2026-12-03)
 
 ### Features
