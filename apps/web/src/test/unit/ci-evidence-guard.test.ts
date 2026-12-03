@@ -119,7 +119,7 @@ import {
  * `docs/CONVENTIONS.md` §9.1), which is why the fix is pinned by executable
  * fixtures and not only by text matching.
  *
- * **Executable fixtures.** The five cases below extract the real `run:` body,
+ * **Executable fixtures.** The seven cases below extract the real `run:` body,
  * write it to a temp file, and run it with `bash` under a temp `bin/` whose
  * `curl` picks its answer by **URL substring** (never by call order; an
  * unmatched URL answers a valid JSON error body) and whose `sleep` returns at
@@ -132,12 +132,20 @@ import {
  *   D. a conflicting PR must **fail** with the conflict annotation (step 2 is
  *      not weakened by the source change);
  *   E. check runs not yet listed while the run list holds both workflows must
- *      **pass** (the retained fallback) and print both run URLs.
+ *      **pass** (the retained fallback) and print both run URLs;
+ *   F. a run that *names* a workflow (`CI`, `PR Checks`) but carries
+ *      `event: push`, or `event: pull_request` with a **different** `head_sha`,
+ *      is not evidence of this head and must **fail** with `::error::` and both
+ *      source counts — the by-id match's `.head_sha` and `.event` predicates
+ *      (card `t_4ce760c0`, finding 1);
+ *   G. a head whose two poll sources answer empty on the first pass and
+ *      populated on the second must **pass** and print both run URLs, so the
+ *      registration poll stays load-bearing (card `t_4ce760c0`, finding 2).
  *
- * **Log contract on the two paths.** A pass (cases A and E) must print the run
- * URL of each workflow it accepted (`…/actions/runs/<id>` for `CI` and for
- * `PR Checks`), so the workflow log cites the evidence. A fail (case B) must
- * carry `::error::` and, on the line that names each source, that source's
+ * **Log contract on the two paths.** A pass (cases A, E and G) must print the
+ * run URL of each workflow it accepted (`…/actions/runs/<id>` for `CI` and for
+ * `PR Checks`), so the workflow log cites the evidence. A fail (cases B and F)
+ * must carry `::error::` and, on the line that names each source, that source's
  * count — e.g. `check-runs=2 …` and `run list=3 …`; the spelling is free, the
  * *attribution* is not, because the whole point is to tell a lagging list index
  * from a real absence. Case D keeps the existing conflict annotation.
@@ -626,6 +634,67 @@ function runObject(name: string, id: number): Record<string, unknown> {
   return { id, name, head_sha: HEAD_SHA, event: "pull_request", html_url: runUrl(id) };
 }
 
+/**
+ * A second 40-hex head SHA: case F's arm 2 answers `event: pull_request` but for
+ * **another commit**, so only a `head_sha` predicate rejects it.
+ */
+const OTHER_HEAD_SHA = "9c8b7a6f5e4d3c2b1a0f9e8d7c6b5a4039281706";
+
+/** The `event` / `head_sha` pair a case F run object carries. */
+interface LookalikeEvidence {
+  /** The run's `event` field, e.g. `push`. */
+  readonly event: string;
+
+  /** The run's `head_sha` field; anything but {@link HEAD_SHA} is another commit. */
+  readonly headSha: string;
+}
+
+/** A run object that names a workflow but carries case F's `event` / `head_sha`. */
+function lookalikeRun(
+  name: string,
+  id: number,
+  evidence: LookalikeEvidence
+): Record<string, unknown> {
+  return { id, name, head_sha: evidence.headSha, event: evidence.event, html_url: runUrl(id) };
+}
+
+/**
+ * Case F's fixture: case B's conflict-suppressed head, except that the two run
+ * objects the check runs' `details_url`s resolve to carry the workflow names
+ * (`CI`, `PR Checks`) — so only the by-id match's `.head_sha` and `.event`
+ * predicates can refuse them. The run list holds no `CI` / `PR Checks` run, so
+ * S2 cannot mask the false evidence either. Counts stay case B's (2 check runs,
+ * 3 listed runs) so the fail log is asserted the same way.
+ */
+function lookalikeEvidenceResponses(evidence: LookalikeEvidence): StubResponse[] {
+  return [
+    ...mergeablePullResponses(),
+    {
+      url: `/commits/${HEAD_SHA}/check-runs`,
+      body: json({
+        total_count: 2,
+        check_runs: [
+          { name: "ci", details_url: `${runUrl(700)}/job/7001` },
+          { name: "validate-branch-name", details_url: `${runUrl(701)}/job/7011` },
+        ],
+      }),
+    },
+    {
+      url: `/actions/runs?head_sha=${HEAD_SHA}`,
+      body: json({
+        total_count: 3,
+        workflow_runs: [
+          { id: 999, name: "PR #1051", event: "dynamic" },
+          { id: 700, name: "CodeQL", event: "dynamic" },
+          { id: 701, name: "Analyze", event: "dynamic" },
+        ],
+      }),
+    },
+    { url: "/actions/runs/700", body: json(lookalikeRun("CI", 700, evidence)) },
+    { url: "/actions/runs/701", body: json(lookalikeRun("PR Checks", 701, evidence)) },
+  ];
+}
+
 /** The two answers that resolve the open PR of {@link HEAD_SHA}. */
 function mergeablePullResponses(): StubResponse[] {
   return [
@@ -677,15 +746,43 @@ function shellWord(value: string): string {
   return `'${value.split("'").join("'\\''")}'`;
 }
 
+/** The page the counter gates answer while the runs are not registered yet. */
+const EMPTY_PAGE = json({ total_count: 0 });
+
 /**
  * The stub `curl`: pick the answer by URL substring; an unmatched URL answers a
  * valid JSON error body, exactly like a real 404 does.
+ *
+ * `emptyFirstAttempt` names answers — by the same URL substring — that reply
+ * {@link EMPTY_PAGE} on their **first** invocation and their real body from the
+ * second on, counting invocations in `$STUB_DIR`. Case G uses it to hold the
+ * poll's second pass responsible; every other case leaves it empty and gets the
+ * plain stub, unchanged.
  */
-function curlStub(responses: readonly StubResponse[]): string {
-  const arms = responses.map(
-    (response) =>
-      `  *${shellWord(response.url)}*)\n    printf '%s' ${shellWord(response.body)}\n    ;;`
-  );
+function curlStub(
+  responses: readonly StubResponse[],
+  emptyFirstAttempt: readonly string[] = []
+): string {
+  const arms = responses.map((response, index) => {
+    if (!emptyFirstAttempt.includes(response.url)) {
+      return `  *${shellWord(response.url)}*)\n    printf '%s' ${shellWord(response.body)}\n    ;;`;
+    }
+    // One counter file per gated answer, so the call order inside a pass does
+    // not matter: the answer is empty exactly on that URL's first invocation.
+    const counter = `attempt-${String(index + 1)}`;
+    return [
+      `  *${shellWord(response.url)}*)`,
+      "    _seen=0",
+      `    if [ -f "\${STUB_DIR:?}/${counter}" ]; then _seen=$(cat "\${STUB_DIR:?}/${counter}"); fi`,
+      `    printf '%s' "$((_seen + 1))" > "\${STUB_DIR:?}/${counter}"`,
+      '    if [ "$_seen" -eq 0 ]; then',
+      `      printf '%s' ${shellWord(EMPTY_PAGE)}`,
+      "    else",
+      `      printf '%s' ${shellWord(response.body)}`,
+      "    fi",
+      "    ;;",
+    ].join("\n");
+  });
   return [
     "#!/usr/bin/env bash",
     "# Stub GitHub API: the answer is selected by URL substring, never by call order.",
@@ -727,9 +824,13 @@ function describeRun(run: GuardRun): string {
  * The body is extracted from the shipped workflow (never copied), written to a
  * temp file, and run with `bash` under `PATH=<tmp>/bin:$PATH` where `curl` and
  * `sleep` are stubs. `REPO`, `SHA` and `TOKEN` are the only variables the guard
- * is given, mirroring the step's `env:` map.
+ * is given, mirroring the step's `env:` map; `STUB_DIR` points the counter-gated
+ * `curl` (case G) at the fixture directory.
  */
-function runGuardScript(responses: readonly StubResponse[]): GuardRun {
+function runGuardScript(
+  responses: readonly StubResponse[],
+  emptyFirstAttempt: readonly string[] = []
+): GuardRun {
   const source = loadCiEvidenceGuardSource(join(repoRoot, ".github/workflows"));
   if (source === null) {
     throw new Error(
@@ -749,7 +850,7 @@ function runGuardScript(responses: readonly StubResponse[]): GuardRun {
   writeFileSync(scriptPath, body);
 
   const stubs: [string, string][] = [
-    ["curl", curlStub(responses)],
+    ["curl", curlStub(responses, emptyFirstAttempt)],
     ["sleep", SLEEP_STUB],
   ];
   for (const [name, contents] of stubs) {
@@ -765,6 +866,7 @@ function runGuardScript(responses: readonly StubResponse[]): GuardRun {
       REPO: FIXTURE_REPO,
       SHA: HEAD_SHA,
       TOKEN: "x",
+      STUB_DIR: dir,
     },
     encoding: "utf8",
   });
@@ -915,6 +1017,74 @@ describe("the guard's absence check, executed against a stubbed GitHub API", () 
     expect(run.status, describeRun(run)).toBe(0);
     expect(run.stdout).toContain("/actions/runs/333");
     expect(run.stdout).toContain("/actions/runs/444");
+  });
+
+  it.each<{ title: string; evidence: LookalikeEvidence }>([
+    {
+      title: "a push-triggered run named CI and PR Checks",
+      evidence: { event: "push", headSha: HEAD_SHA },
+    },
+    {
+      title: "a pull_request run of a different head_sha",
+      evidence: { event: "pull_request", headSha: OTHER_HEAD_SHA },
+    },
+  ])("fails when the check runs resolve to $title", ({ evidence }) => {
+    // Arrange — case B's head, but the two run objects the check runs'
+    // `details_url`s resolve to now carry `CI` / `PR Checks`: only the by-id
+    // match's `.head_sha` and `.event` predicates refuse them. The run list
+    // holds no CI / PR Checks run, so the retained source cannot mask them.
+    const run = runGuardScript(lookalikeEvidenceResponses(evidence));
+
+    // Assert — a run of this workflow that is not this head's `pull_request`
+    // run is not evidence, so the guard must fail exactly as case B does.
+    expect(run.status, describeRun(run)).toBe(1);
+    expect(run.stdout).toContain("::error::");
+    expect(
+      lineNamesSourceCount(run.stdout, /check[- ]?runs?/i, 2),
+      `the fail output must attribute the fresh source's count (2):\n${run.stdout}`
+    ).toBe(true);
+    expect(
+      lineNamesSourceCount(run.stdout, /\blist\b|actions\/runs/i, 3),
+      `the fail output must attribute the retained source's count (3):\n${run.stdout}`
+    ).toBe(true);
+  });
+
+  it("passes on the second poll when both sources are empty on the first", () => {
+    // Arrange — the registration race the retained poll absorbs: nothing is
+    // registered when the first pass asks, and both sources answer on the
+    // second. A guard whose poll is a single attempt exits 1 here.
+    const populated: StubResponse[] = [
+      ...mergeablePullResponses(),
+      {
+        url: `/commits/${HEAD_SHA}/check-runs`,
+        body: json({
+          total_count: 2,
+          check_runs: [
+            { name: "ci", details_url: `${runUrl(555)}/job/5551` },
+            { name: "validate-branch-name", details_url: `${runUrl(666)}/job/6661` },
+          ],
+        }),
+      },
+      {
+        url: `/actions/runs?head_sha=${HEAD_SHA}`,
+        body: json({
+          total_count: 2,
+          workflow_runs: [runObject("CI", 555), runObject("PR Checks", 666)],
+        }),
+      },
+      { url: "/actions/runs/555", body: json(runObject("CI", 555)) },
+      { url: "/actions/runs/666", body: json(runObject("PR Checks", 666)) },
+    ];
+    const run = runGuardScript(populated, [
+      `/commits/${HEAD_SHA}/check-runs`,
+      `/actions/runs?head_sha=${HEAD_SHA}`,
+    ]);
+
+    // Assert — the first pass answers `{"total_count":0}` from both sources, so
+    // exit 0 is only reachable from the second attempt.
+    expect(run.status, `the guard must poll a second time:\n${describeRun(run)}`).toBe(0);
+    expect(run.stdout).toContain("/actions/runs/555");
+    expect(run.stdout).toContain("/actions/runs/666");
   });
 });
 
