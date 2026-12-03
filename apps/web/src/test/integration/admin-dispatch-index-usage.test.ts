@@ -14,17 +14,19 @@ import { makeDispatchRow } from "../factories/dispatch-row";
  *
  * `admin-dispatch-filter.test.ts` pins *which keys* the builder emits; that is
  * necessary and not sufficient. A key can be spelled correctly and still be
- * unindexed, and §9.5 names the two plans the console depends on: the ledger is
- * served *"from index `{userId, queuedAt}`"* and summarised from
- * ``{typeKey, channel, queuedAt}``. This file asks the database itself —
+ * unindexed, and §19.5 names the plans the console depends on: the ledger is
+ * served from `{userId, queuedAt}`, summarised from `{typeKey, channel,
+ * queuedAt}`, and the reason-first support question ("every suppressed skip")
+ * from `{skipReason, queuedAt}`. This file asks the database itself —
  * `explain("executionStats")` on the exact filter the route builds — because a
- * collection scan over the ledger is the failure the sentence exists to prevent,
- * and only the planner can confirm it is not happening.
+ * collection scan over the ledger is the failure those sentences exist to
+ * prevent, and only the planner can confirm it is not happening.
  *
- * The two indexes are declared in `apps/web/src/server/db/indexes.ts` as
- * `dispatches_user_queued_at` and `dispatches_type_channel_queued_at`; the suite
- * builds them with the shipped `ensureIndexes` bootstrap, so this case reddens
- * until the declarations exist rather than passing over a hand-created index.
+ * The three indexes are declared in `apps/web/src/server/db/indexes.ts` as
+ * `dispatches_user_queued_at`, `dispatches_type_channel_queued_at` and
+ * `dispatches_skip_reason_queued_at`; the suite builds them with the shipped
+ * `ensureIndexes` bootstrap, so a case reddens until the declaration exists
+ * rather than passing over a hand-created index.
  *
  * A second assertion reads `executionStats.totalDocsExamined`: an `IXSCAN` that
  * the planner then abandons for a full scan still reports `COLLSCAN` in the
@@ -38,12 +40,21 @@ const USER_INDEX = "dispatches_user_queued_at";
 /** The index this suite pins for the `typeKey` + `channel` + window filter. */
 const TYPE_CHANNEL_INDEX = "dispatches_type_channel_queued_at";
 
+/** The index this suite pins for the reason-first skip filter. */
+const SKIP_REASON_INDEX = "dispatches_skip_reason_queued_at";
+
 /** The window the analytics case measures. */
 const FROM = new Date("2026-12-01T00:00:00.000Z");
 const TO = new Date("2026-12-01T01:00:00.000Z");
 
 /** The type and channel whose 40 in-window rows the analytics case counts. */
 const ANALYTICS_TYPE = "attendee.matches.new";
+
+/**
+ * The type the reason-first seed rows carry, so they never compete with the two
+ * pins that filter on `ANALYTICS_TYPE` or on the support user's type.
+ */
+const SKIP_TYPE = "collab.member.added";
 
 /** The shape of the plan facts these cases assert on. */
 interface PlanFacts {
@@ -100,6 +111,51 @@ beforeAll(async () => {
         channel: index % 2 === 0 ? "email" : "whatsapp",
         status: "delivered",
         queuedAt: new Date("2026-08-02T00:00:00.000Z"),
+      })
+    ),
+    // 30 reason-first skip rows inside the analytics window…
+    ...Array.from({ length: 30 }, (_unused, index) =>
+      makeDispatchRow({
+        typeKey: SKIP_TYPE,
+        channelGroup: "email",
+        channel: "email",
+        status: "skipped",
+        skipReason: "suppressed",
+        queuedAt: new Date(FROM.getTime() + index * 60_000),
+      })
+    ),
+    // …10 of the same reason outside it…
+    ...Array.from({ length: 10 }, () =>
+      makeDispatchRow({
+        typeKey: SKIP_TYPE,
+        channelGroup: "email",
+        channel: "email",
+        status: "skipped",
+        skipReason: "suppressed",
+        queuedAt: new Date("2026-08-03T00:00:00.000Z"),
+      })
+    ),
+    // …20 rows of a second reason…
+    ...Array.from({ length: 20 }, () =>
+      makeDispatchRow({
+        typeKey: SKIP_TYPE,
+        status: "skipped",
+        skipReason: "no_verified_contact",
+        queuedAt: new Date("2026-08-04T00:00:00.000Z"),
+      })
+    ),
+    // …and 10 quiet-hours deferral rows: a deferral is stored `status: "deferred"`,
+    // never `"skipped"`, so a partial index on `status: "skipped"` could not cover a
+    // reason-first query over them. The shipped quiet-hours writer stores a null
+    // reason on the deferral row and `quiet_hours_deferred` is its resolve-channel
+    // decision reason; these rows carry the §19.5 enum value, and ADR-1011
+    // assumption 11 records that doc/writer gap.
+    ...Array.from({ length: 10 }, () =>
+      makeDispatchRow({
+        typeKey: SKIP_TYPE,
+        status: "deferred",
+        skipReason: "quiet_hours_deferred",
+        queuedAt: new Date("2026-08-05T00:00:00.000Z"),
       })
     ),
   ];
@@ -199,5 +255,27 @@ describe("the admin ledger query uses the §19.5 indexes", () => {
     expect(facts.indexes).toContain(TYPE_CHANNEL_INDEX);
     expect(facts.stages).not.toContain("COLLSCAN");
     expect(facts.docsExamined).toBe(40);
+  });
+
+  it("serves the reason-first skip filter from dispatches_skip_reason_queued_at, not a collection scan", async () => {
+    const facts = await explainQuery(new URLSearchParams({ skipReason: "suppressed" }));
+
+    expect(facts.indexes).toContain(SKIP_REASON_INDEX);
+    expect(facts.stages).not.toContain("COLLSCAN");
+    expect(facts.docsExamined).toBe(40);
+  });
+
+  it("serves the same skip filter with a window from that index and examines only in-window rows", async () => {
+    const facts = await explainQuery(
+      new URLSearchParams({
+        skipReason: "suppressed",
+        from: FROM.toISOString(),
+        to: TO.toISOString(),
+      })
+    );
+
+    expect(facts.indexes).toContain(SKIP_REASON_INDEX);
+    expect(facts.stages).not.toContain("COLLSCAN");
+    expect(facts.docsExamined).toBe(30);
   });
 });

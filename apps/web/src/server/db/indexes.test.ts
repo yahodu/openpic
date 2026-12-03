@@ -41,21 +41,26 @@ import { INDEX_SPECS, TENANT_SCOPED_COLLECTIONS, type IndexSpec } from "./indexe
  * unambiguous and cannot be reordered to lead with `tenantId` without changing
  * what it enforces.
  *
- * `dispatches_user_queued_at { userId, queuedAt }` and
- * `dispatches_type_channel_queued_at { typeKey, channel, queuedAt }` — the two
- * §19.5 index shapes the §9.5 support surface names (OP-147, ADR-1011 §D3).
- * The admin ledger read is **cross-tenant by contract**: the question it
- * answers is "why did *this user* not get this notification?", and `userId` is
- * a global identity, so the query carries no `tenantId` and a tenant-led index
- * could never serve it. §19.5 mandates these exact key orders, and the ledger's
- * second read (`GET …/summary`) is a cross-tenant window aggregate as well. This
- * is the §19.5 admin-read exemption from §21's tenant-scope P3 rule; the tension
- * is recorded in ADR-1011 §D3.
+ * `dispatches_user_queued_at { userId, queuedAt }`,
+ * `dispatches_type_channel_queued_at { typeKey, channel, queuedAt }` and
+ * `dispatches_skip_reason_queued_at { skipReason, queuedAt }` (partial on
+ * `skipReason` existing) — the three §19.5 index shapes the §9.5 support
+ * surface names (OP-147, ADR-1011 §D3). The admin ledger read is **cross-tenant
+ * by contract**: the question it answers is "why did *this user* not get this
+ * notification?", and `userId` is a global identity, so the query carries no
+ * `tenantId` and a tenant-led index could never serve it. §19.5 mandates these
+ * exact key orders, and the ledger's second read (`GET …/summary`) is a
+ * cross-tenant window aggregate as well. The skip question is reason-first
+ * ("every suppressed skip"), so its index must lead with `skipReason`; a
+ * `tenantId` lead cannot answer it at all. This is the §19.5 admin-read
+ * exemption from §21's tenant-scope P3 rule; the tension is recorded in
+ * ADR-1011 §D3a.
  */
 const DOCUMENTED_TENANT_SCOPE_EXCEPTIONS: readonly string[] = [
   "event_images_event_asset_unique",
   "dispatches_user_queued_at",
   "dispatches_type_channel_queued_at",
+  "dispatches_skip_reason_queued_at",
 ];
 
 const TENANT_ID = "tenantId";

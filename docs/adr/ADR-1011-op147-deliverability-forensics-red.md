@@ -2,8 +2,9 @@
 
 - Status: Accepted (RED pin)
 - Date: 2026-12-03
-- Card: `t_cb18077f` (RED) → `t_1006f479` (GREEN), lane `7-Admin`, epic `Admin Notifications`
-- Branch: `wt/t_cb18077f`
+- Card: `t_cb18077f` (RED) → `t_f011bfab` (RED delta, decision `t_3ee6ac8e`) →
+  `t_1006f479` (GREEN), lane `7-Admin`, epic `Admin Notifications`
+- Branch: `OP-147-task-deliverability-forensics-red` (PR #1077, draft)
 - Worktree: `/root/openpic/openpic-webapp/.worktrees/t_cb18077f`
 - Number: **pool draw `1011`** from the `unallocated (future lanes)` pool
   (ADR-0300 §11 item 18; the `0300`–`0319` block is exhausted, `1010` is
@@ -48,11 +49,11 @@ OP-146 landed the admin notification catalogue, OP-143 the admin machinery (§9.
 `admin` label, reason gate, audit writer, `defineAdminMutation`), OP-137 the
 first-party suppressions and the canonical `contactHash`. **No module under
 `/admin/notification-dispatches`, `/admin/notification-suppressions` or
-`/admin/notifications:resend` exists**, and the two indexes §9.5 names
-(`{userId, queuedAt}` and `{typeKey, channel, queuedAt}`) are **not** in
-`INDEX_SPECS` — the ledger currently carries only the tenant dedupe unique index,
-its TTL and the deferred-release sweep. This record pins the RED half; it creates
-no production module and changes no production file.
+`/admin/notifications:resend` exists**, and the three indexes §19.5 names
+(`{userId, queuedAt}`, `{typeKey, channel, queuedAt}` and `{skipReason, queuedAt}`)
+are **not** in `INDEX_SPECS` — the ledger currently carries only the tenant dedupe
+unique index, its TTL and the deferred-release sweep. This record pins the RED half;
+it creates no production module and changes no production file.
 
 ## Decision
 
@@ -65,11 +66,19 @@ no production module and changes no production file.
   read `1.0` and answer nothing; a fixed precision is what makes two days
   comparable at all.
 - `buildDispatchFilter(params)` → a Mongo filter keyed only on
-  `DISPATCH_INDEXED_FIELDS` — exactly `userId`, `typeKey`, `channel`, `status`,
-  `skipReason`, `eventId`, `queuedAt`. `userId`/`eventId` are parsed into
-  `ObjectId`; `from`/`to` become an inclusive `queuedAt` range; `status` and
-  `skipReason` are the closed §9.5 sets; a blank value and an unknown parameter are
-  **ignored**, never carried into the filter.
+  `DISPATCH_FILTER_FIELDS` — the seven **filterable** fields `userId`, `typeKey`,
+  `channel`, `status`, `skipReason`, `eventId`, `queuedAt`. The name says what the
+  list is: a filter set, not an index key set. The capacity bound is the separate
+  sentence — _a forensics query leads with `userId`, `typeKey` or `skipReason`.
+  `channel` is usable only with `typeKey`. `status`, `eventId` and the `queuedAt`
+  window narrow an already-led read and are never a lead. A query with none of the
+  three leads is a collection scan and is not a supported capacity path._
+  `userId`/`eventId` are parsed into `ObjectId`; `from`/`to` become an inclusive
+  `queuedAt` range; `status` and `skipReason` are the closed §9.5 sets; a blank value
+  and an unknown parameter are **ignored**, never carried into the filter. A
+  `skipReason` query implies no `status`: quiet-hours deferral stores
+  `status: "deferred"` (not `"skipped"`), so an implied `status: "skipped"` would
+  hide every deferred row and silently answer the wrong question.
 - `contactHashPrefix(hash)` → six characters, taken **after** a leading `sha256:`
   scheme. A dispatch row stores the bare digest while a suppression row stores
   `"sha256:" + digest` (§19.6), so a prefix read off the raw column would be
@@ -81,31 +90,51 @@ no production module and changes no production file.
 ever attempted". Every unusable value is `422 validation_failed` with
 `details.fields: [<name>]`, the §0.6 envelope with the six-key failure contract.
 
-**D3 — the two indexes are part of the contract, proved by the planner.** The suite
-declares nothing itself: it calls the shipped `ensureIndexes` and then asks the
-database with `explain("executionStats")` on the exact filter the route builds.
-`dispatches_user_queued_at` (`{userId:1, queuedAt:-1}`) and
-`dispatches_type_channel_queued_at` (`{typeKey:1, channel:1, queuedAt:-1}`) must
-appear as an `IXSCAN`, with no `COLLSCAN` in the **winning** plan, and
-`totalDocsExamined` must equal the number of matching rows (1 and 40 in a seeded
-corpus of 2 001). Rejected plans are deliberately not walked: Mongo routinely lists
-a `COLLSCAN` there that it never ran.
+**D3 — the three indexes are part of the contract, proved by the planner.** The
+suite declares nothing itself: it calls the shipped `ensureIndexes` and then asks
+the database with `explain("executionStats")` on the exact filter the route builds.
+`dispatches_user_queued_at` (`{userId:1, queuedAt:-1}`),
+`dispatches_type_channel_queued_at` (`{typeKey:1, channel:1, queuedAt:-1}`) and
+`dispatches_skip_reason_queued_at` (`{skipReason:1, queuedAt:-1}` with
+`partialFilterExpression: { skipReason: { $exists: true } }`) must appear as an
+`IXSCAN`, with no `COLLSCAN` in the **winning** plan. `totalDocsExamined` must equal
+the number of matching rows — 1, 40, 40 and 30 in a seeded corpus of 2 071. The last
+two are the reason-first arms: `skipReason=suppressed` alone examines all 40
+`suppressed` rows, and the same query with the analytics window examines only the 30
+in-window ones, because the `queuedAt` suffix turns the window into an index range.
+**The predicate was measured, not assumed.** The first candidate was
+`{ skipReason: { $type: "string" } }`, and with that index present the planner
+answered both skip filters with a `COLLSCAN` (the winning plan carried no
+`indexName` at all), so the equality is not provably a subset of the `$type`
+bracket. Changing **only** the predicate to `{ skipReason: { $exists: true } }` with
+the same keys and name — the single fallback the card authorises — makes the planner
+answer both arms from the index (`docsExamined` 40 and 30). The
+cost is honest and recorded here: `$exists` keeps a stored `skipReason: null` in the
+index where `$type` would have dropped it, so the index covers the whole collection
+rather than the 70 skipped rows; the seek on `skipReason` is unaffected, and no
+narrower predicate the planner accepts is available at this head. Quiet-hours
+deferral stores `status: "deferred"`, not `"skipped"`, so a partial index on
+`status: "skipped"` would be the wrong shape — it would exclude exactly the rows a
+reason-first skip audit asks for. Rejected plans are
+deliberately not walked: Mongo routinely lists a `COLLSCAN` there that it never ran.
 
-**D3a — the two indexes are documented tenant-scope exceptions, and the exception
+**D3a — the three indexes are documented tenant-scope exceptions, and the exception
 list is owned by the TEST.** `dispatches` is a `TENANT_SCOPED_COLLECTIONS` member,
 and `indexes.test.ts` U1 requires every compound index on such a collection to lead
-with `tenantId` unless the name is in `DOCUMENTED_TENANT_SCOPE_EXCEPTIONS`. Neither
-§19.5 shape can lead with `tenantId`: the admin read is **cross-tenant by
+with `tenantId` unless the name is in `DOCUMENTED_TENANT_SCOPE_EXCEPTIONS`. None of
+the three §19.5 shapes can lead with `tenantId`: the admin read is **cross-tenant by
 contract** (the support question names a user, and `userId` is a global identity),
-and §19.5 mandates both key orders. A tenant-led alternative therefore cannot serve
-the query the route must answer, and the second explain pin (`totalDocsExamined:
-40` over 2 001 rows) would fail on one. So the RED side of this lane adds both
-names to that list, with the rationale beside them; the GREEN declares the two
-specs in `INDEX_SPECS`. This follows ADR-0781 ("adding a second exception is a
-test-author change"): the lint's literal belongs to the test, so only the test can
-grant an exemption. The underlying tension — §21's P3 "every tenant-scoped
-compound index leads with `tenantId`" versus §19.5's two cross-tenant admin
-indexes — is resolved in favour of §19.5 for these two names and recorded here.
+the skip question is reason-first ("every suppressed skip", so the index must lead
+with `skipReason`), and §19.5 mandates all three key orders. A tenant-led
+alternative therefore cannot serve the queries the route must answer, and the
+explain pins (`totalDocsExamined` 1, 40, 40 and 30 over 2 071 rows) would fail on
+one. So the RED side of this lane adds all three names to that list, with the
+rationale beside them; the GREEN declares the three specs in `INDEX_SPECS`. This
+follows ADR-0781 ("adding a second exception is a test-author change"): the lint's
+literal belongs to the test, so only the test can grant an exemption. The underlying
+tension — §21's P3 "every tenant-scoped compound index leads with `tenantId`" versus
+§19.5's three cross-tenant admin indexes — is resolved in favour of §19.5 for these
+three names and recorded here.
 
 **D4 — the list projects six characters and never the copy.** `contactHashPrefix`
 and no `contactHash`; no `subject`/`body` on any row; `page` from the shared
@@ -183,30 +212,53 @@ sees an empty object cannot tell "no dispatches" from "the query broke".
 
 ## Measured RED
 
-Measured at head `a81061ef` (`origin/main`, release 1.99.0) after review round 1. Stubs
-at the six module paths (one pure module, five route modules) give
+Measured on this branch at `8e5b1294` with the `t_f011bfab` delta applied (base
+`origin/main` `a81061ef`, release 1.99.0). Stubs at the six module paths (one pure
+module, five route modules) give
 `npx tsc -p apps/web/tsconfig.json --noEmit` **exit 0**, and assertion-level
 failures only:
 
-- unit `17 failed, 3 passed (20)`. The three passes are the by-construction
-  boundary arms of a degenerate stub — a zero-count window answers zeros, a blank
-  query answers an empty filter, a `null` hash answers `null` — and every
-  arithmetic and parsing arm reds at `expected +0 to be 0.1`,
+- unit `17 failed, 3 passed (20)` in the two other OP-147 unit specs. The three
+  passes are the by-construction boundary arms of a degenerate stub — a zero-count
+  window answers zeros, a blank query answers an empty filter, a `null` hash answers
+  `null` — and every arithmetic and parsing arm reds at `expected +0 to be 0.1`,
   `expected {} to deeply equal { userId: ObjectId(...), typeKey: 'collab.invite.sent' }`
-  or `expected null to be 'a3f9e1'`.
-- `indexes.test.ts` `2 failed, 17 passed (19)` — the two §9.5 names are documented
-  tenant-scope exceptions the registry does not declare yet: `documented exception
-'dispatches_user_queued_at' is not declared in INDEX_SPECS` and `expected [
-'event_images_event_asset_unique' ] to deeply equal [ …(3) ]`. Declaring the two
-  specs in `INDEX_SPECS` is exactly what closes them.
-- integration `49 failed (49)` across the four files (22 + 12 + 13 + 2),
-  every one at a status or plan assertion:
-  `expected 501 to be 200/401/403/404/422`, `resend 1 of the allowed 20: expected
-501 to be 200`, `expected [] to include 'dispatches_user_queued_at'`.
+  or `expected null to be 'a3f9e1'`. The filter spec itself passes `13 passed (13)`
+  against that stub, which is how the rename and the new skip-reason arm are proven
+  satisfiable by a correct implementation.
+- `indexes.test.ts` `2 failed, 17 passed (19)`. The two failures are
+  `expected [ 'event_images_event_asset_unique' ] to deeply equal [ …(4) ]` (the
+  registry declares one violating compound index, the test-owned exception list now
+  names four) and `documented exception 'dispatches_user_queued_at' is not declared
+in INDEX_SPECS`. The second case walks the exception list and stops at the first
+  undeclared name, so **three** absent names still produce **two** failing cases and
+  the total stays 19 — the per-name count the delta card predicted (3 failed / 16
+  passed) is not reachable without adding cases. Declaring the three specs in
+  `INDEX_SPECS` is exactly what closes both.
+- integration `51 failed (51)` across the four files (22 + 12 + 13 + 4), every one at
+  a status or plan assertion: `expected 501 to be 200/401/403/404/422`, `resend 1 of
+the allowed 20: expected 501 to be 200`, and all four plan arms at
+  `expected [] to include '<index>'` — the two §9.5 names and both
+  `dispatches_skip_reason_queued_at` arms. The file was 2 cases at the previous head
+  and is 4 now, which is why the total moves 49 → 51.
+
+**Planner probe (the reason the predicate is `$exists`).** Declaring the three specs
+in a throwaway probe of `indexes.ts` (reverted; the file is untouched in this diff)
+turned the same file into `2 passed, 2 failed (4)`: the two existing arms passed
+(`docsExamined` 1 and 40) and both skip arms still answered `COLLSCAN`
+(`expected [] to include 'dispatches_skip_reason_queued_at'`) with
+`{ skipReason: { $type: "string" } }` as the partial predicate. Changing **only**
+the predicate to `{ skipReason: { $exists: true } }` — the fallback the delta card
+authorises for exactly this measurement — made it `4 passed (4)` with
+`docsExamined` 1, 40, 40 and 30. So the pins are satisfiable, the seed does not move
+either existing pin, and the shipped predicate is the measured one.
 
 The honest RED (stubs deleted) is `Cannot find package '@/…'` on the seven suites
-plus `TS2307` on the nine route/module imports. The stubs were deleted and
-`git status --short` holds the eight specs, the factory and this record.
+plus `TS2307` on the nine route/module imports (five route modules and four imports
+of `server/admin/dispatch-forensics`). The stubs were deleted and `git status
+--short` holds only the three specs this delta touches, the design-doc row and this
+record. `prettier --check` is clean, `eslint` exits 0 on the three specs, and the
+five ADR guard suites pass (`226 passed`).
 
 ## Assumptions and open questions (for the GREEN and the reviewer)
 
@@ -244,6 +296,37 @@ plus `TS2307` on the nine route/module imports. The stubs were deleted and
    `originalDispatchId`/`digestBucketId` absent unless a case overrides them — the
    fields the fan-out writes only on a redelivery or a digest-flush failure. No case
    asserts a default; every case that cares states its override.
+9. **The skip index's partial predicate is `{ skipReason: { $exists: true } }`, and
+   that is a measurement, not a preference.** The `$type: "string"` shape the delta
+   card names first was measured and the planner answered both skip arms with a
+   `COLLSCAN`; the card authorises the `$exists` fallback for exactly that
+   measurement and the planner then uses the index (`docsExamined` 40 and 30). The
+   GREEN must declare that predicate; declaring `$type` again would leave both skip
+   arms red. The trade-off is stated in §D3: `$exists` keeps a stored
+   `skipReason: null` in the index, so the index is collection-sized rather than
+   skip-sized, and no narrower predicate the planner accepts exists at this head.
+10. **The exception-list case reports one failure, not one per absent name.** The
+    delta adds a third name to `DOCUMENTED_TENANT_SCOPE_EXCEPTIONS`, and the U1 walk
+    still stops at the first undeclared name, so `indexes.test.ts` is `2 failed / 17
+   passed (19)` rather than the card's predicted `3 failed / 16 passed (19)`.
+    Splitting the walk into per-name cases would raise the total to 22 without pinning
+    anything new.
+11. **`quiet_hours_deferred` is a documented `skipReason` value the writer never
+    stores.** The shipped deferral path writes `status: "deferred"` with
+    `skipReason: null` (`fan-out.ts`'s `writeDeferred`), and `quiet_hours_deferred` is
+    the resolve-channel _decision_ reason (`resolve-channel.ts`), so no production row
+    carries that pair. §19.5 and §9.5 list the value in the `skipReason` enum and the
+    delta card asks for the ten deferral rows, so the seed follows the documented
+    contract; the rows are inert (no assertion counts them) and the unit case pins the
+    builder's output shape, not the writer. The doc/writer gap is real and belongs to
+    whoever owns §19.5, not to this pin pack. The `deferred` status is likewise absent
+    from §19.5's six-value status list while the fan-out writes it.
+12. **The plan arms pin the lead and the window, not partial-ness.** A GREEN that
+    declared `{skipReason:1, queuedAt:-1}` with no `partialFilterExpression` would
+    also answer 40/30; only `$type: "string"` and `status: "skipped"` are excluded by
+    measurement. The predicate is therefore a design requirement stated in §D3, not a
+    pinned fact — the card asked for the two explain arms and no spec-shape pin in
+    `indexes.test.ts`.
 
 ## Out of scope
 

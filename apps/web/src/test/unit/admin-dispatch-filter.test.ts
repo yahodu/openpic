@@ -1,36 +1,44 @@
 import { ObjectId, type Document } from "mongodb";
 import { describe, expect, it } from "vitest";
 
-import { buildDispatchFilter, DISPATCH_INDEXED_FIELDS } from "@/server/admin/dispatch-forensics";
+import { buildDispatchFilter, DISPATCH_FILTER_FIELDS } from "@/server/admin/dispatch-forensics";
 
 /**
- * U2 — the admin dispatch filter builder uses indexed fields only (OP-147 §1,
- * contract §9.5, schema §19.5).
+ * U2 — the admin dispatch filter builder emits only the ledger's filterable
+ * fields (OP-147 §1, contract §9.5, schema §19.5).
  *
  * `GET /admin/notification-dispatches` is the support console's only read of the
  * ledger, and the ledger is the largest collection in the platform (one row per
- * recipient per channel). §9.5 serves it *"by the indexes `{userId, queuedAt}`
- * and `{typeKey, channel, queuedAt}`"*, so the filter the route builds is a
- * performance contract, not a convenience: a key no index covers turns a support
- * question into a collection scan over the whole ledger.
+ * recipient per channel). The filter the route builds is therefore a
+ * **capacity** contract, not a convenience: §19.5 backs only a few of these keys
+ * with an index, and a query that names none of the usable leads is a collection
+ * scan over the whole ledger.
+ *
+ * ## The lead bound (ADR-1011 §D1)
+ *
+ * A forensics query leads with `userId`, `typeKey` or `skipReason`. `channel` is
+ * usable only with `typeKey`. `status`, `eventId` and the `queuedAt` window
+ * narrow an already-led read and are never a lead. A query with none of the
+ * three leads is a collection scan and is not a supported capacity path.
  *
  * ## Contract expected of the implementation
  *
  * `@/server/admin/dispatch-forensics` exports:
  *
  * ```ts
- * const DISPATCH_INDEXED_FIELDS: readonly string[];
+ * const DISPATCH_FILTER_FIELDS: readonly string[];
  * function buildDispatchFilter(params: URLSearchParams): Document;
  * ```
  *
- * `DISPATCH_INDEXED_FIELDS` is the ledger's indexed key set — exactly
- * `userId`, `typeKey`, `channel`, `status`, `skipReason`, `eventId`, `queuedAt`
- * — and `buildDispatchFilter` may emit **no other key**. `userId` and `eventId`
- * are ObjectIds (a 24-hex query value is parsed; anything else is
- * `422 validation_failed` with `details.fields: [<name>]`), `from`/`to` become a
- * `queuedAt` `$gte`/`$lte` range, and `status`/`skipReason` are the closed
- * enums of §9.5. A blank value and an unknown parameter are ignored rather than
- * carried into the filter.
+ * `DISPATCH_FILTER_FIELDS` is the seven **filterable** fields — `userId`,
+ * `typeKey`, `channel`, `status`, `skipReason`, `eventId`, `queuedAt` — and not
+ * an index key set: the list says what a caller may filter on, while the lead
+ * bound above says what the planner can serve. `buildDispatchFilter` may emit
+ * **no other key**. `userId` and `eventId` are ObjectIds (a 24-hex query value
+ * is parsed; anything else is `422 validation_failed` with
+ * `details.fields: [<name>]`), `from`/`to` become a `queuedAt` `$gte`/`$lte`
+ * range, and `status`/`skipReason` are the closed enums of §9.5. A blank value
+ * and an unknown parameter are ignored rather than carried into the filter.
  *
  * The integration half — that Mongo actually *chooses* those indexes — is
  * `admin-dispatch-index-usage.test.ts`; this file pins what the builder emits.
@@ -62,8 +70,8 @@ function refusalOf(run: () => Document): { code: string; fields: readonly string
 }
 
 describe("the admin dispatch filter builder (§9.5, schema §19.5)", () => {
-  it("declares exactly the ledger's indexed key set", () => {
-    expect([...DISPATCH_INDEXED_FIELDS].sort()).toEqual([
+  it("declares exactly the ledger's filterable field set", () => {
+    expect([...DISPATCH_FILTER_FIELDS].sort()).toEqual([
       "channel",
       "eventId",
       "queuedAt",
@@ -98,6 +106,16 @@ describe("the admin dispatch filter builder (§9.5, schema §19.5)", () => {
       status: "skipped",
       skipReason: "no_verified_contact",
     });
+  });
+
+  it("answers a skipReason-only query without implying a status", () => {
+    const filter = buildDispatchFilter(new URLSearchParams({ skipReason: "quiet_hours_deferred" }));
+
+    // No implied `status: "skipped"`: `quiet_hours_deferred` is one of the
+    // §19.5 `skipReason` values and a deferral is stored `status: "deferred"`,
+    // so a builder that added `status: "skipped"` would answer nothing for it
+    // while looking like a successful empty result.
+    expect(filter).toEqual({ skipReason: "quiet_hours_deferred" });
   });
 
   it("parses eventId into an ObjectId equality", () => {
@@ -135,7 +153,7 @@ describe("the admin dispatch filter builder (§9.5, schema §19.5)", () => {
     expect(filter).toEqual({});
   });
 
-  it("emits no key outside the declared index set for a filter naming every parameter", () => {
+  it("emits no key outside the declared filterable field set for a filter naming every parameter", () => {
     const userId = new ObjectId();
     const eventId = new ObjectId();
 
@@ -162,7 +180,7 @@ describe("the admin dispatch filter builder (§9.5, schema §19.5)", () => {
       "typeKey",
       "userId",
     ]);
-    expect(Object.keys(filter).filter((key) => !DISPATCH_INDEXED_FIELDS.includes(key))).toEqual([]);
+    expect(Object.keys(filter).filter((key) => !DISPATCH_FILTER_FIELDS.includes(key))).toEqual([]);
   });
 
   it("refuses a malformed userId with 422 validation_failed naming the field", () => {
