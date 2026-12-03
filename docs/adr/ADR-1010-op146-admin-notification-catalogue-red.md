@@ -16,6 +16,7 @@
   `apps/web/src/test/integration/admin-transport-health.test.ts`,
   `apps/web/src/server/admin/notification-type-patch.ts`,
   `apps/web/src/server/admin/template-variables.ts`,
+  `apps/web/src/server/http/catalog.ts`,
   `apps/web/src/app/api/v1/admin/notification-types/route.ts`,
   `apps/web/src/app/api/v1/admin/notification-types/[typeKey]/route.ts`,
   `apps/web/src/app/api/v1/admin/notification-types/[typeKey]/impact/route.ts`,
@@ -398,3 +399,13 @@ unchanged: add a `clearDispatches()` helper (`deleteMany({})`) and call it after
 the last sign-in of each of the four cases — the `consumeSetupTraffic` precedent —
 so `dispatches()` measures the request and nothing else. No spec, factory or
 helper was edited by this delivery; the four arms are left red pending the fix.
+
+**Landed (`t_35aa5a8b`).** The correction above was applied exactly as proposed:
+`clearDispatches()` sits beside `dispatches()` in
+`admin-notification-templates.test.ts` and is awaited after the last sign-in of
+each of the four cases, so the ledger the case reads starts empty and holds only
+what the request itself wrote. No assertion, threshold, expected value or factory
+changed — the diff is nine added lines in that one spec file. Measured in this
+worktree after the fix: the focused suite is `22 passed (22)`, and the whole
+`integration` project is `187 files, 2039 passed` with no failures. The defect
+was in the arrange, not in the production code, which stays untouched.
