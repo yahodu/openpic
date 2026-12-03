@@ -405,7 +405,11 @@ helper was edited by this delivery; the four arms are left red pending the fix.
 `admin-notification-templates.test.ts` and is awaited after the last sign-in of
 each of the four cases, so the ledger the case reads starts empty and holds only
 what the request itself wrote. No assertion, threshold, expected value or factory
-changed — the diff is nine added lines in that one spec file. Measured in this
-worktree after the fix: the focused suite is `22 passed (22)`, and the whole
-`integration` project is `187 files, 2039 passed` with no failures. The defect
-was in the arrange, not in the production code, which stays untouched.
+changed. The same commit removes one dead guard in the `If-Match` concurrency arm
+(`responses[0]`/`responses[1]` compared to `undefined` — `Promise.all` over a
+two-element tuple cannot yield undefined, so `no-unnecessary-condition` reddened
+the branch lint); the destructure that replaces it is total and every assertion
+around it is untouched. Measured in this worktree after the fix: the focused suite
+is `22 passed (22)`, and the whole `integration` project is `187 files, 2039
+passed` with no failures; `tsc --noEmit` exits 0. The defect was in the arrange,
+not in the production code, which stays untouched.
