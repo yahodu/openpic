@@ -1,3 +1,9 @@
+## [1.95.2](https://github.com/yahodu/openpic-webapp/compare/v1.95.1...v1.95.2) (2026-12-03)
+
+### Bug Fixes
+
+- **ci:** OP-101 read CI evidence from the commit's check runs, not the lagging run list ([#1058](https://github.com/yahodu/openpic-webapp/issues/1058)) ([c19dbcb](https://github.com/yahodu/openpic-webapp/commit/c19dbcb2abb8ba78d0b8256145a026e27937b33b)), closes [#1051](https://github.com/yahodu/openpic-webapp/issues/1051)
+
 ## [1.95.1](https://github.com/yahodu/openpic-webapp/compare/v1.95.0...v1.95.1) (2026-12-03)
 
 ### Bug Fixes
