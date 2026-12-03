@@ -1,3 +1,9 @@
+## [1.95.3](https://github.com/yahodu/openpic-webapp/compare/v1.95.2...v1.95.3) (2026-12-03)
+
+### Bug Fixes
+
+- **ci:** OP-101 warn on a refused fresh check-runs read ([#1063](https://github.com/yahodu/openpic-webapp/issues/1063)) ([7bc0cd1](https://github.com/yahodu/openpic-webapp/commit/7bc0cd10d286f2515ab71750f6e161ab0283f927)), closes [#1062](https://github.com/yahodu/openpic-webapp/issues/1062)
+
 ## [1.95.2](https://github.com/yahodu/openpic-webapp/compare/v1.95.1...v1.95.2) (2026-12-03)
 
 ### Bug Fixes
