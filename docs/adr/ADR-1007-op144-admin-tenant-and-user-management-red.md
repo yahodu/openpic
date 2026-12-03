@@ -165,6 +165,13 @@ equal [ 200, 409 ]`). The harness boots, signs in and seeds every fixture —
   does not exist.
 - `eslint` on the five files: 0 problems. `prettier --check`: clean.
 
+On PR #1066 the gate agrees: `lint`, `audit`, `audit-dev`, `secret-scan`,
+`env-changes`, both `validate-*`, the CI-evidence guard and CodeQL pass, while
+`ci` / `unit_test` / `test_coverage` fail on exactly these five files and only
+with `Cannot find package` (`unit_test`: `2 failed | 227 passed` files;
+`test_coverage`: `5 failed | 405 passed`; 14 `Cannot find package` lines naming
+the two modules and the two route trees, nothing else).
+
 81 cases in total: 36 unit (U1, U2) and 45 integration (I1–I8 + the label
 sweep). No test file edits any production file.
 
