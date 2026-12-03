@@ -292,14 +292,6 @@ conditional update is not conditional and the version reached `3`. No lock and n
 retry shim — the pin is the observable outcome, so a conditional
 `findOneAndUpdate` on `version` satisfies it and a read-then-write does not.
 
-**Defect found and repaired in the pinned pack.** `MATCHES_TEMPLATE_ID` and
-`WELCOME_TEMPLATE_ID` in `admin-notification-templates.test.ts` were **25-hex**
-literals; `new ObjectId("…")` throws `BSONError` at module load, so that spec
-could never have turned green once its routes existed — the pack reddened at
-import before reaching a single assertion, which is why the round-1 probes did not
-catch it. Both are now 24 hex. This is a repair, not a loosening: every existing
-assertion is untouched.
-
 **Measurement (working tree on top of `2a5e588a`; every stub deleted before
 handoff).** The suite is type-correct against the intended signatures: ten
 throw-only/`500` signature stubs (`tsc` exit 0) make integration `48 failed (48)`
