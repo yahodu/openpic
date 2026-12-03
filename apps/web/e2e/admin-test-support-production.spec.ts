@@ -2,7 +2,15 @@ import { randomUUID } from "node:crypto";
 
 import { expect, test } from "@playwright/test";
 
+import { clientIpFor } from "./client-ip";
 import { E2E_BASE_URL } from "./ports";
+
+/**
+ * The private `auth.otp` bucket this spec announces (OP-117, ADR-0601 §D2): the
+ * `auth.otp` limiter counts by contact *and* client IP, so a spec that sends an
+ * OTP without its own forwarding address spends the suite's shared 15 / hour.
+ */
+const CLIENT_IP = clientIpFor("admin-test-support-production.spec.ts");
 
 /**
  * The admin test-only seams are reachable only outside production (OP-143 §4).
@@ -71,7 +79,7 @@ test.describe("admin test-only seams — environment guard", () => {
       expect(
         (
           await e2e.post("/api/auth/email-otp/send-verification-otp", {
-            headers: { origin: E2E_BASE_URL },
+            headers: { origin: E2E_BASE_URL, "x-forwarded-for": CLIENT_IP },
             data: { email, type: "sign-in" },
           })
         ).status()
