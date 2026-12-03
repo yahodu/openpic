@@ -185,6 +185,11 @@ async function dispatches(): Promise<ReadonlyArray<StoredDispatch>> {
   return app.db.collection<StoredDispatch>(COLLECTIONS.dispatches).find({}).toArray();
 }
 
+/** Drop the rows the arrange's own sign-in wrote, so the case measures its request. */
+async function clearDispatches(): Promise<void> {
+  await app.db.collection(COLLECTIONS.dispatches).deleteMany({});
+}
+
 /** The refusal a response carried. */
 async function errorOf(response: Response): Promise<ErrorBody["error"]> {
   const payload = (await response.json()) as ErrorBody;
@@ -326,6 +331,7 @@ describe("I4: template variables are validated against the copy at save time (§
 describe("the preview renders without sending (§9.4)", () => {
   it("I4: renders the subject, html and text from the sample data and sends nothing", async () => {
     const admin = await signInPlatformAdmin(app, "op146-tpl-preview");
+    await clearDispatches();
 
     const response = await previewTemplate(
       adminRequest(
@@ -355,6 +361,7 @@ describe("the preview renders without sending (§9.4)", () => {
 
   it("I4: escapes a sample value exactly as a real send would and falls back to `en-IN`", async () => {
     const admin = await signInPlatformAdmin(app, "op146-tpl-preview-fallback");
+    await clearDispatches();
 
     const response = await previewTemplate(
       adminRequest(
@@ -384,6 +391,7 @@ describe("I5: a test send reaches the acting admin and nobody else (§9.4)", () 
   it("I5: refuses a test send to another user with 422 test_send_self_only and sends nothing", async () => {
     const admin = await signInPlatformAdmin(app, "op146-tpl-test-send-other");
     const other = await app.signIn(makeIdentity("op146-tpl-other"));
+    await clearDispatches();
 
     const response = await testSendTemplate(
       adminRequest(
@@ -404,6 +412,7 @@ describe("I5: a test send reaches the acting admin and nobody else (§9.4)", () 
 
   it("I5: sends to the acting admin's own contact as a `.test` dispatch through the memory transport", async () => {
     const admin = await signInPlatformAdmin(app, "op146-tpl-test-send-self");
+    await clearDispatches();
 
     const response = await testSendTemplate(
       adminRequest(
@@ -822,11 +831,9 @@ describe("one `If-Match` admits one template writer (§0.10/§9.4)", () => {
       patchTemplate(templatePatch(admin, body, { ifMatch: '"1"' })),
       patchTemplate(templatePatch(admin, body, { ifMatch: '"1"' })),
     ]);
-    const first = responses[0];
-    const second = responses[1];
-    if (first === undefined || second === undefined) {
-      throw new Error("expected two concurrent PATCH responses");
-    }
+    // `Promise.all` over a two-element tuple always yields two responses, so the
+    // destructure is total and needs no undefined guard.
+    const [first, second] = responses;
 
     expect([first.status, second.status].sort()).toEqual([200, 412]);
     const firstBody: unknown = await first.clone().json();
