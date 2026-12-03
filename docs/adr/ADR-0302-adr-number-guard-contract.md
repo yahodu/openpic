@@ -772,6 +772,12 @@ because it is rule text the record does not state. The contract is deliberate: a
 future rewording of G2 must touch both files in one commit, and the
 sentence-by-sentence comparison also makes a reordering visible.
 
+**Every bullet is swept.** Each document is swept for every `- **G2**` bullet.
+The comparison above uses the first, and each extra bullet is one
+`duplicate-g2-bullet` naming that document and that bullet's own line and
+quoting its normalised text — a bullet pasted twice, with one copy reworded,
+would otherwise sit unread, because invariant (viii) reads only the count.
+
 **The evidence read.** G2 accepts a `CANCELLED` entry only when a `SUCCESS` run
 of the same workflow exists at the same SHA, and a lander proves it by quoting
 **both** run ids. The read that produces them is one line of §9.1's gate
@@ -782,6 +788,13 @@ cannot be checked at all. The issue quotes the offending read line, or the
 nearest anchor when the line is gone — the rollup read, then the `SHA=`
 definition, then the transcript's first line, then §9.1's heading.
 
+**A comment is not evidence.** A transcript line whose trimmed text starts with
+`#` reads nothing, so the run-id read, the `SHA=` definition and the anchor are
+all resolved against non-comment lines only. A comment-out edit that leaves
+`# gh api "…actions/runs?head_sha=$SHA" …` on the page with its marker text
+intact is `evidence-read-missing`, reported exactly like a deleted read: the
+page still names the read, and the shell still performs none of it.
+
 **The section is read to the next heading outside a fence.** §9.1 ends at the
 next level-1–3 heading that is not inside a fenced block. Both bounds are
 load-bearing: the `# G2: …` shell comment inside §9.1's own transcript is a `#`
@@ -791,10 +804,12 @@ gone (pinned by "does not read §9.2's transcript when §9.1 carries none").
 
 **Report.** `{ ok, issues, checked }`; `issues` sort by `file`, then `line`, then
 `code`, then the quoted text, and `checked` by `file`, then `line`, then
-`statement`. `checked` carries one entry per G2 bullet read and one per run-id
-read, so a narrowed sweep — a lost document, a bullet that stops matching, a
-transcript that is not read — shows up as a shorter list instead of as a silent
-green, and `ok === (issues.length === 0)`.
+`statement`. `checked` carries one `g2-rule` entry per document that carries a
+bullet — one even when the document states two, because only the bullet that was
+compared is a check — and one `evidence-read` entry per run-id read, so a
+narrowed sweep — a lost document, a bullet that stops matching, a transcript
+that is not read — shows up as a shorter list instead of as a silent green, and
+`ok === (issues.length === 0)`.
 
 `checkRepositoryGateRuleParity(root)` reads exactly the two documents
 (`GATE_RULE_SOURCES`) and walks no directory; either document missing throws, so

@@ -1,3 +1,9 @@
+## [1.95.1](https://github.com/yahodu/openpic-webapp/compare/v1.95.0...v1.95.1) (2026-12-03)
+
+### Bug Fixes
+
+- **adr:** OP-157 report a commented-out G2 evidence read and a duplicate bullet ([#1057](https://github.com/yahodu/openpic-webapp/issues/1057)) ([8cf7ce3](https://github.com/yahodu/openpic-webapp/commit/8cf7ce3f76c03a699b5d40bb685d0a2f31fdd21d)), closes [#1050](https://github.com/yahodu/openpic-webapp/issues/1050)
+
 ## [1.95.0](https://github.com/yahodu/openpic-webapp/compare/v1.94.0...v1.95.0) (2026-12-02)
 
 ### Features
