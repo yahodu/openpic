@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,6 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import {
   CI_EVIDENCE_GUARD_WORKFLOW,
+  extractRunBodies,
   inspectCiEvidenceGuard,
   loadCiEvidenceGuardSource,
 } from "../helpers/ci-evidence-guard.js";
@@ -31,10 +33,15 @@ import {
  * head SHA. This spec pins the *shape* of that workflow; the GREEN sibling card
  * `t_22f95e1f` writes it.
  *
- * **RED.** `.github/workflows/ci_evidence_guard.yml` does not exist on the
- * baseline, so the first assertion in the real-repo block fails naming the
- * missing file, and every structural case below is asserted against the empty
- * source. That is the intended first state.
+ * **RED.** Four cases are red against today's workflow, and nothing else:
+ * case A (the lagging run list hides a fresh `CI`/`PR Checks` pair), case B's
+ * fail-path counts (the fail text must say which source held what, and today's
+ * text names no source), case E (a pass must cite both run URLs), and the real
+ * file's absence check (which does not read the commit's check runs at all).
+ * Every other case and invariants 1–6 stay green. Case B's *verdict* half
+ * (exit 1 plus `::error::`) is already green; only its counts half reds, and it
+ * is the same new fail-path behaviour the GREEN card's "append the two source
+ * counts" step owes, so it cannot be made green without weakening the contract.
  *
  * **Scope.** Exactly six invariants, each asserted **twice** — once on a
  * synthetic fixture (so the scanner is a scanner, not a snapshot of today's
@@ -59,7 +66,12 @@ import {
  * const CI_EVIDENCE_GUARD_WORKFLOW = "ci_evidence_guard.yml"
  * loadCiEvidenceGuardSource(workflowsDir: string): string | null
  * inspectCiEvidenceGuard(file: string, source: string): CiEvidenceGuardReport
+ * extractRunBodies(source: string): string[]
  * ```
+ *
+ * `extractRunBodies` returns one dedented shell script per `run:` body, in file
+ * order, so a fixture can execute the **real** guard script instead of a copy
+ * of it.
  *
  * `loadCiEvidenceGuardSource` reads `join(workflowsDir,
  * CI_EVIDENCE_GUARD_WORKFLOW)` and returns `null` (never throws) when the file
@@ -73,7 +85,11 @@ import {
  *   permissions: { entries: { key; value }[]; writeKeys: string[]; minimal: boolean };
  *   checkoutUses: { line: number; uses: string }[];
  *   conflictAssertion: { commitsPullsEndpoint; mergeable; errorAnnotation };
- *   absenceCheck: { ciWorkflow; prChecksWorkflow; headSha };
+ *   absenceCheck: {
+ *     ciWorkflow; prChecksWorkflow; headSha;
+ *     freshSource: { checkRunsEndpoint; runByIdRead };
+ *   };
+ *   issues: ("absence-source-missing")[];
  *   runBodyInterpolations: { file; line; expression }[];
  *   untrustedInterpolations: UntrustedRunInterpolation[];
  * }
@@ -81,10 +97,50 @@ import {
  *
  * - `permissions.entries` is sorted ascending by `key`; `minimal` is `true`
  *   exactly when the entries are the three read scopes above.
- * - `ok` is the roll-up: `true` only when all six invariants hold.
+ * - `ok` is the roll-up: `true` only when all six invariants **and** the fresh
+ *   absence-check source hold.
+ * - `issues` carries `absence-source-missing` when the source does not read the
+ *   commit's check runs or does not resolve the run object by id.
  * - `runBodyInterpolations` reports **every** `${{ … }}` in a `run:` body
  *   (whatever its context), pinning the `env:`-transport rule;
  *   `untrustedInterpolations` is `scanWorkflowSource(file, source)`.
+ *
+ * **The source defect (card `t_ecc053c8`).** The absence check resolved runs
+ * from `GET /repos/{repo}/actions/runs?head_sha=<sha>` alone, whose list index
+ * **lags `pull_request` runs by minutes**: at 19:17:18Z on 2026-12-02 that list
+ * answered `total_count=1` (a CodeQL `dynamic` run) for a head whose `CI` run
+ * `46949394705` existed and whose `ci`/`audit`/`audit-dev`/`secret-scan` check
+ * runs had started at 19:15:11Z. The absence check must therefore *also* read
+ * the commit's check runs (`GET /repos/{repo}/commits/<sha>/check-runs`), take
+ * each check run's run id out of its `details_url`
+ * (`…/actions/runs/<id>/job/<job>`) and read the run object **by id** — check
+ * runs carry **job** names (`ci`, `lint`), never the workflow name. A green tree
+ * reddened by that lag blocks the merge gate (G2, through G3 of
+ * `docs/CONVENTIONS.md` §9.1), which is why the fix is pinned by executable
+ * fixtures and not only by text matching.
+ *
+ * **Executable fixtures.** The five cases below extract the real `run:` body,
+ * write it to a temp file, and run it with `bash` under a temp `bin/` whose
+ * `curl` picks its answer by **URL substring** (never by call order; an
+ * unmatched URL answers a valid JSON error body) and whose `sleep` returns at
+ * once. They therefore pin the behaviour of the shipped script:
+ *   A. a lagging run list with fresh check runs must **pass** and print both
+ *      run URLs;
+ *   B. no `pull_request` run in either source must **fail** with `::error::`
+ *      and both source counts;
+ *   C. no open PR must **pass**;
+ *   D. a conflicting PR must **fail** with the conflict annotation (step 2 is
+ *      not weakened by the source change);
+ *   E. check runs not yet listed while the run list holds both workflows must
+ *      **pass** (the retained fallback) and print both run URLs.
+ *
+ * **Log contract on the two paths.** A pass (cases A and E) must print the run
+ * URL of each workflow it accepted (`…/actions/runs/<id>` for `CI` and for
+ * `PR Checks`), so the workflow log cites the evidence. A fail (case B) must
+ * carry `::error::` and, on the line that names each source, that source's
+ * count — e.g. `check-runs=2 …` and `run list=3 …`; the spelling is free, the
+ * *attribution* is not, because the whole point is to tell a lagging list index
+ * from a real absence. Case D keeps the existing conflict annotation.
  *
  * **Trigger boundary (deliberate).** `pull_request_target` was considered as a
  * trigger and **rejected**: its check attachment to the PR head rollup is
@@ -99,8 +155,14 @@ import {
 
 const repoRoot = fileURLToPath(new URL("../../../../../", import.meta.url));
 
-/** A minimal guard workflow that satisfies all six invariants — the positive fixture. */
-const SAFE_GUARD_WORKFLOW = [
+/**
+ * The guard's absence check as it stands on the baseline — the measured defect:
+ * it resolves runs from `actions/runs?head_sha=`, whose **list index lags
+ * `pull_request` runs by minutes**. At 19:17:18Z on 2026-12-02 that list
+ * answered `total_count=1` (a CodeQL `dynamic` run) for a head whose `CI` run
+ * `46949394705` existed and whose check runs had started two minutes earlier.
+ */
+const GUARD_WORKFLOW_WITHOUT_FRESH_SOURCE = [
   "name: CI Evidence Guard",
   "",
   "on:",
@@ -140,6 +202,26 @@ const SAFE_GUARD_WORKFLOW = [
   "          done",
 ].join("\n");
 
+/**
+ * The fresh absence-check source (the OP-101 decision, S1): read the commit's
+ * check runs, take each `details_url`'s `/actions/runs/<id>`, and read the run
+ * object **by id** — check runs carry **job** names (`ci`, `lint`, …), never
+ * the workflow name, so the workflow can only be identified from the run.
+ */
+const FRESH_SOURCE_SHELL = [
+  '          CHECK_RUNS=$(curl -sS -H "Authorization: Bearer ***" \\',
+  '            "https://api.github.com/repos/$REPO/commits/$SHA/check-runs?filter=all&per_page=100")',
+  '          for DETAILS_URL in $(echo "$CHECK_RUNS" | jq -r ".check_runs[].details_url"); do',
+  '            RUN_ID=$(echo "$DETAILS_URL" | sed -E "s#.*/actions/runs/([0-9]+).*#\\1#")',
+  '            RUN_JSON=$(curl -sS -H "Authorization: Bearer ***" \\',
+  '              "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID")',
+  '            echo "$RUN_JSON" | jq -r ".name"',
+  "          done",
+].join("\n");
+
+/** A minimal guard workflow that satisfies all invariants — the positive fixture. */
+const SAFE_GUARD_WORKFLOW = [GUARD_WORKFLOW_WITHOUT_FRESH_SOURCE, FRESH_SOURCE_SHELL].join("\n");
+
 /** The report the positive fixture must produce — freezes the exported shape. */
 const SAFE_GUARD_REPORT = {
   ok: true,
@@ -160,7 +242,13 @@ const SAFE_GUARD_REPORT = {
   },
   checkoutUses: [],
   conflictAssertion: { commitsPullsEndpoint: true, mergeable: true, errorAnnotation: true },
-  absenceCheck: { ciWorkflow: true, prChecksWorkflow: true, headSha: true },
+  absenceCheck: {
+    ciWorkflow: true,
+    prChecksWorkflow: true,
+    headSha: true,
+    freshSource: { checkRunsEndpoint: true, runByIdRead: true },
+  },
+  issues: [],
   runBodyInterpolations: [],
   untrustedInterpolations: [],
 };
@@ -358,6 +446,49 @@ describe("inspectCiEvidenceGuard — synthetic fixtures", () => {
     expect(report.ok).toBe(false);
   });
 
+  it("reports absence-source-missing when the source drops the commit check-runs read", () => {
+    // Arrange — the measured defect in text form: with only the lagging
+    // `actions/runs?head_sha=` list, an empty index reads as absence.
+    const source = withReplacement(
+      SAFE_GUARD_WORKFLOW,
+      "/commits/$SHA/check-runs",
+      "/commits/$SHA/status"
+    );
+
+    // Act
+    const report = inspectCiEvidenceGuard(CI_EVIDENCE_GUARD_WORKFLOW, source);
+
+    // Assert
+    expect(report.absenceCheck.freshSource).toEqual({
+      checkRunsEndpoint: false,
+      runByIdRead: true,
+    });
+    expect(report.issues).toEqual(["absence-source-missing"]);
+    expect(report.ok).toBe(false);
+  });
+
+  it("reports absence-source-missing when the source never reads a run object by id", () => {
+    // Arrange — check runs carry **job** names (`ci`, `lint`), never the
+    // workflow name, so a source that skips the by-id read cannot identify the
+    // workflow at all.
+    const source = withReplacement(
+      SAFE_GUARD_WORKFLOW,
+      "https://api.github.com/repos/$REPO/actions/runs/$RUN_ID",
+      "https://api.github.com/repos/$REPO/actions/runs?head_sha=$SHA"
+    );
+
+    // Act
+    const report = inspectCiEvidenceGuard(CI_EVIDENCE_GUARD_WORKFLOW, source);
+
+    // Assert
+    expect(report.absenceCheck.freshSource).toEqual({
+      checkRunsEndpoint: true,
+      runByIdRead: false,
+    });
+    expect(report.issues).toEqual(["absence-source-missing"]);
+    expect(report.ok).toBe(false);
+  });
+
   it("flags github.sha interpolated into a run body instead of transported through env:", () => {
     // Arrange — `github.sha` is not an *untrusted* context, so only the
     // all-expressions half notices.
@@ -432,6 +563,361 @@ describe("loadCiEvidenceGuardSource — directory fixtures", () => {
   });
 });
 
+/**
+ * One stubbed GitHub API answer. The stub `curl` selects it by **URL
+ * substring** — never by call order — so a fixture cannot silently break when
+ * the guard reorders its requests.
+ */
+interface StubResponse {
+  /** A substring of the request URL that selects this answer. */
+  readonly url: string;
+
+  /** The JSON body the stub prints (already serialized). */
+  readonly body: string;
+}
+
+/** What one fixture execution of the guard script produced. */
+interface GuardRun {
+  readonly status: number | null;
+  readonly stdout: string;
+  readonly stderr: string;
+}
+
+/** The fixed head SHA every fixture answers for: 40 lowercase hex characters. */
+const HEAD_SHA = "647fa1870c9f4c1e8d13f2e5a7b9c0d1e2f3a4b5";
+
+/** The repository the fixtures answer for. */
+const FIXTURE_REPO = "yahodu/openpic-webapp";
+
+/** The open, mergeable PR the fixtures resolve for {@link HEAD_SHA}. */
+const MERGEABLE_PR = {
+  number: 1051,
+  base: { ref: "main" },
+  mergeable: true,
+  mergeable_state: "clean",
+};
+
+/** The open PR that conflicts with `main` (step 2 must still fail on it). */
+const CONFLICTING_PR = {
+  number: 1051,
+  base: { ref: "main" },
+  mergeable: false,
+  mergeable_state: "dirty",
+};
+
+/** The `sleep` stub: the guard's 6 × 10 s poll must not make the suite wait. */
+const SLEEP_STUB = [
+  "#!/usr/bin/env bash",
+  "# The fixture must not wait for the poll.",
+  "exit 0",
+].join("\n");
+
+function json(value: unknown): string {
+  return JSON.stringify(value);
+}
+
+/** The html_url a workflow run object carries: `…/actions/runs/<id>`. */
+function runUrl(id: number): string {
+  return `https://github.com/${FIXTURE_REPO}/actions/runs/${String(id)}`;
+}
+
+/** A `pull_request` workflow run object for {@link HEAD_SHA}. */
+function runObject(name: string, id: number): Record<string, unknown> {
+  return { id, name, head_sha: HEAD_SHA, event: "pull_request", html_url: runUrl(id) };
+}
+
+/** The two answers that resolve the open PR of {@link HEAD_SHA}. */
+function mergeablePullResponses(): StubResponse[] {
+  return [
+    { url: `/commits/${HEAD_SHA}/pulls`, body: json([MERGEABLE_PR]) },
+    { url: "/pulls/1051", body: json(MERGEABLE_PR) },
+  ];
+}
+
+/**
+ * The two answers of a conflict-suppressed head: the commit's check runs are
+ * CodeQL jobs only, and the run list holds `dynamic` runs only. Neither source
+ * carries a `pull_request` run of `CI` or of `PR Checks`.
+ */
+function conflictSuppressedResponses(): StubResponse[] {
+  return [
+    ...mergeablePullResponses(),
+    {
+      // Two check runs naming two distinct runs, so "2" is the fresh source's
+      // count whether the guard reports `total_count` or deduped run ids.
+      url: `/commits/${HEAD_SHA}/check-runs`,
+      body: json({
+        total_count: 2,
+        check_runs: [
+          { name: "CodeQL", details_url: `${runUrl(900)}/job/9001` },
+          { name: "Analyze (javascript-typescript)", details_url: `${runUrl(901)}/job/9002` },
+        ],
+      }),
+    },
+    {
+      url: `/actions/runs?head_sha=${HEAD_SHA}`,
+      body: json({
+        total_count: 3,
+        workflow_runs: [
+          { id: 999, name: "PR #1051", event: "dynamic" },
+          { id: 900, name: "CodeQL", event: "dynamic" },
+          { id: 901, name: "Analyze", event: "dynamic" },
+        ],
+      }),
+    },
+    {
+      url: "/actions/runs/900",
+      body: json({ id: 900, name: "CodeQL", head_sha: HEAD_SHA, event: "dynamic" }),
+    },
+  ];
+}
+
+/** Quote one word for bash, so a JSON body cannot break out of the stub. */
+function shellWord(value: string): string {
+  return `'${value.split("'").join("'\\''")}'`;
+}
+
+/**
+ * The stub `curl`: pick the answer by URL substring; an unmatched URL answers a
+ * valid JSON error body, exactly like a real 404 does.
+ */
+function curlStub(responses: readonly StubResponse[]): string {
+  const arms = responses.map(
+    (response) =>
+      `  *${shellWord(response.url)}*)\n    printf '%s' ${shellWord(response.body)}\n    ;;`
+  );
+  return [
+    "#!/usr/bin/env bash",
+    "# Stub GitHub API: the answer is selected by URL substring, never by call order.",
+    "# An unmatched URL answers a valid JSON error body (a real 404 is JSON too).",
+    "set -euo pipefail",
+    'url=""',
+    'for argument in "$@"; do',
+    '  case "$argument" in',
+    '    http*) url="$argument" ;;',
+    "  esac",
+    "done",
+    'case "$url" in',
+    ...arms,
+    `  *) printf '%s' ${shellWord(json({ message: "Not Found", status: "404" }))} ;;`,
+    "esac",
+  ].join("\n");
+}
+
+/**
+ * `true` when some single line of `output` both names one source (`label`) and
+ * carries that source's count as a standalone number — `check-runs=2`,
+ * `check-runs: 2` and `check-runs total_count=2` all satisfy it. The count must
+ * be *attributed* on the line, so a reader can tell the lag from a real
+ * absence; the spelling of the label is not pinned.
+ */
+function lineNamesSourceCount(output: string, label: RegExp, count: number): boolean {
+  const token = new RegExp(`\\b${String(count)}\\b`);
+  return output.split("\n").some((line) => label.test(line) && token.test(line));
+}
+
+/** A failure message that shows the executed script's own output. */
+function describeRun(run: GuardRun): string {
+  return `exit=${String(run.status)}\nstdout:\n${run.stdout}\nstderr:\n${run.stderr}`;
+}
+
+/**
+ * Execute the guard's **real** `run:` body against the stubbed API.
+ *
+ * The body is extracted from the shipped workflow (never copied), written to a
+ * temp file, and run with `bash` under `PATH=<tmp>/bin:$PATH` where `curl` and
+ * `sleep` are stubs. `REPO`, `SHA` and `TOKEN` are the only variables the guard
+ * is given, mirroring the step's `env:` map.
+ */
+function runGuardScript(responses: readonly StubResponse[]): GuardRun {
+  const source = loadCiEvidenceGuardSource(join(repoRoot, ".github/workflows"));
+  if (source === null) {
+    throw new Error(
+      ".github/workflows/ci_evidence_guard.yml is missing, so its absence check cannot be executed"
+    );
+  }
+  const body = extractRunBodies(source)[0];
+  if (body === undefined) {
+    throw new Error("ci_evidence_guard.yml has no run: body to execute");
+  }
+
+  const dir = mkdtempSync(join(tmpdir(), "ci-evidence-guard-run-"));
+  tempDirs.push(dir);
+  const binDir = join(dir, "bin");
+  mkdirSync(binDir);
+  const scriptPath = join(dir, "guard.sh");
+  writeFileSync(scriptPath, body);
+
+  const stubs: [string, string][] = [
+    ["curl", curlStub(responses)],
+    ["sleep", SLEEP_STUB],
+  ];
+  for (const [name, contents] of stubs) {
+    const stubPath = join(binDir, name);
+    writeFileSync(stubPath, contents);
+    chmodSync(stubPath, 0o755);
+  }
+
+  const result = spawnSync("bash", [scriptPath], {
+    env: {
+      ...process.env,
+      PATH: `${binDir}:${process.env.PATH ?? ""}`,
+      REPO: FIXTURE_REPO,
+      SHA: HEAD_SHA,
+      TOKEN: "x",
+    },
+    encoding: "utf8",
+  });
+
+  return { status: result.status, stdout: result.stdout, stderr: result.stderr };
+}
+
+describe("the guard's absence check, executed against a stubbed GitHub API", () => {
+  afterEach(() => {
+    for (const dir of tempDirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("extracts the guard's single run: body so a fixture executes the real script", () => {
+    // Arrange
+    const source = loadCiEvidenceGuardSource(join(repoRoot, ".github/workflows")) ?? "";
+
+    // Act
+    const bodies = extractRunBodies(source);
+
+    // Assert
+    expect(bodies).toHaveLength(1);
+    expect(bodies[0]).toContain("set -euo pipefail");
+  });
+
+  it("passes and prints both run URLs when the commit's check runs hold CI and PR Checks while the run list lags", () => {
+    // Arrange — the measured defect: the list holds one `dynamic` run, while
+    // the check runs already name workflow runs 111 and 222.
+    const run = runGuardScript([
+      ...mergeablePullResponses(),
+      {
+        url: `/commits/${HEAD_SHA}/check-runs`,
+        body: json({
+          total_count: 2,
+          check_runs: [
+            { name: "ci", details_url: `${runUrl(111)}/job/1111` },
+            { name: "validate-branch-name", details_url: `${runUrl(222)}/job/2222` },
+          ],
+        }),
+      },
+      {
+        url: `/actions/runs?head_sha=${HEAD_SHA}`,
+        body: json({
+          total_count: 1,
+          workflow_runs: [{ id: 999, name: "PR #1051", event: "dynamic" }],
+        }),
+      },
+      { url: "/actions/runs/111", body: json(runObject("CI", 111)) },
+      { url: "/actions/runs/222", body: json(runObject("PR Checks", 222)) },
+    ]);
+
+    // Assert
+    expect(run.status, describeRun(run)).toBe(0);
+    expect(run.stdout).toContain("/actions/runs/111");
+    expect(run.stdout).toContain("/actions/runs/222");
+  });
+
+  it("fails with an ::error:: when neither source holds a pull_request run", () => {
+    // Arrange — a conflict-suppressed head: check runs are CodeQL jobs only and
+    // the run list holds `dynamic` runs only.
+    const run = runGuardScript(conflictSuppressedResponses());
+
+    // Assert
+    expect(run.status, describeRun(run)).toBe(1);
+    expect(run.stdout).toContain("::error::");
+  });
+
+  it("names both source counts when neither source holds a pull_request run", () => {
+    // Arrange — same conflict-suppressed head; the fail log must say which
+    // source held what, so a reader can tell the lag from a real absence.
+    const run = runGuardScript(conflictSuppressedResponses());
+
+    // Assert — the fresh source holds 2 check runs, the retained list 3 runs;
+    // each count must appear on a line naming its own source.
+    expect(
+      lineNamesSourceCount(run.stdout, /check[- ]?runs?/i, 2),
+      `the fail output must attribute the fresh source's count (2) to the check runs:\n${run.stdout}`
+    ).toBe(true);
+    expect(
+      lineNamesSourceCount(run.stdout, /\blist\b|actions\/runs/i, 3),
+      `the fail output must attribute the retained source's count (3) to the run list:\n${run.stdout}`
+    ).toBe(true);
+  });
+
+  it("exits 0 without an absence check when the head has no open PR", () => {
+    // Arrange — an ordinary branch push.
+    const run = runGuardScript([
+      { url: `/commits/${HEAD_SHA}/pulls`, body: json([]) },
+      { url: "/pulls/1051", body: json({ message: "Not Found", status: "404" }) },
+      {
+        url: `/commits/${HEAD_SHA}/check-runs`,
+        body: json({ total_count: 0, check_runs: [] }),
+      },
+      {
+        url: `/actions/runs?head_sha=${HEAD_SHA}`,
+        body: json({ total_count: 0, workflow_runs: [] }),
+      },
+    ]);
+
+    // Assert
+    expect(run.status, describeRun(run)).toBe(0);
+    expect(run.stdout).toContain("No open PR");
+  });
+
+  it("fails with the conflict annotation when the head PR conflicts with main", () => {
+    // Arrange — step 2 must not be weakened by the source change.
+    const run = runGuardScript([
+      { url: `/commits/${HEAD_SHA}/pulls`, body: json([CONFLICTING_PR]) },
+      { url: "/pulls/1051", body: json(CONFLICTING_PR) },
+      {
+        url: `/commits/${HEAD_SHA}/check-runs`,
+        body: json({ total_count: 0, check_runs: [] }),
+      },
+      {
+        url: `/actions/runs?head_sha=${HEAD_SHA}`,
+        body: json({ total_count: 0, workflow_runs: [] }),
+      },
+    ]);
+
+    // Assert
+    expect(run.status, describeRun(run)).toBe(1);
+    expect(run.stdout).toContain("::error::");
+    expect(run.stdout).toContain("conflicts with main");
+  });
+
+  it("passes and prints both run URLs from the retained run list when the commit's check runs are not yet listed", () => {
+    // Arrange — the reverse registration race: the run list sees both
+    // workflows while the check-runs endpoint is still empty.
+    const run = runGuardScript([
+      ...mergeablePullResponses(),
+      {
+        url: `/commits/${HEAD_SHA}/check-runs`,
+        body: json({ total_count: 0, check_runs: [] }),
+      },
+      {
+        url: `/actions/runs?head_sha=${HEAD_SHA}`,
+        body: json({
+          total_count: 2,
+          workflow_runs: [runObject("CI", 333), runObject("PR Checks", 444)],
+        }),
+      },
+      { url: "/actions/runs/333", body: json(runObject("CI", 333)) },
+      { url: "/actions/runs/444", body: json(runObject("PR Checks", 444)) },
+    ]);
+
+    // Assert
+    expect(run.status, describeRun(run)).toBe(0);
+    expect(run.stdout).toContain("/actions/runs/333");
+    expect(run.stdout).toContain("/actions/runs/444");
+  });
+});
+
 describe("the repository's real .github/workflows/ci_evidence_guard.yml", () => {
   const workflowsDir = join(repoRoot, ".github/workflows");
   const source = loadCiEvidenceGuardSource(workflowsDir);
@@ -483,12 +969,21 @@ describe("the repository's real .github/workflows/ci_evidence_guard.yml", () => 
   });
 
   it("asserts the absence of a CI and a PR Checks run for the pushed head_sha", () => {
-    // Assert
-    expect(report.absenceCheck).toEqual({
-      ciWorkflow: true,
-      prChecksWorkflow: true,
-      headSha: true,
+    // Assert — invariant 5 is unchanged by the source extension.
+    expect(report.absenceCheck.ciWorkflow).toBe(true);
+    expect(report.absenceCheck.prChecksWorkflow).toBe(true);
+    expect(report.absenceCheck.headSha).toBe(true);
+  });
+
+  it("reads the commit's check runs and the run object by id in the absence check", () => {
+    // Assert — the fresh read is the fix for the measured lag, so the absence
+    // check's report carries it and the roll-up holds.
+    expect(report.absenceCheck.freshSource).toEqual({
+      checkRunsEndpoint: true,
+      runByIdRead: true,
     });
+    expect(report.issues).toEqual([]);
+    expect(report.ok).toBe(true);
   });
 
   it("interpolates no ${{ … }} expression into a run body", () => {
@@ -499,10 +994,5 @@ describe("the repository's real .github/workflows/ci_evidence_guard.yml", () => 
   it("interpolates no untrusted context into a run body", () => {
     // Assert
     expect(report.untrustedInterpolations).toEqual([]);
-  });
-
-  it("satisfies every invariant at once (ok)", () => {
-    // Assert
-    expect(report.ok).toBe(true);
   });
 });
