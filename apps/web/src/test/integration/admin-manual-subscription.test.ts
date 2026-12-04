@@ -229,6 +229,11 @@ describe("I2 — a manual Enterprise subscription grants its plan's entitlements
       paymentMethodKind: "invoice",
       currency: "INR",
     });
+    // §0.15: the row is stored with `externalRefs: []` (below) but the served
+    // row is projected — neither `_id` nor the routing `externalRefs` reaches
+    // the wire.
+    expect(served).not.toHaveProperty("_id");
+    expect(served).not.toHaveProperty("externalRefs");
 
     const stored = await subscriptionsOf(tenantId);
     expect(stored).toHaveLength(1);

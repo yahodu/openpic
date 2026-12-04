@@ -263,6 +263,9 @@ describe("I5 — a provider mismatch pages the operator exactly once", () => {
     const { response, body } = await reconcile();
 
     // Assert — the read reports one mismatch, named, with both statuses.
+    // Cashfree's `CANCELLED` normalizes to `{status: "cancelled", mandateStatus:
+    // "revoked"}` (the adapter's STATUS_TABLE), so **both** axes diverge from
+    // our live `{active, active}` row and `fields` names both, ascending.
     expect(response.status).toBe(200);
     expectContractResponse(response, await response.clone().json());
     expect(body.checked).toBe(2);
@@ -270,7 +273,7 @@ describe("I5 — a provider mismatch pages the operator exactly once", () => {
     expect(body.mismatches[0]).toMatchObject({
       subscriptionId: cancelledId,
       tenantId: cancelledTenant,
-      fields: ["status"],
+      fields: ["mandateStatus", "status"],
       ourStatus: "active",
       providerStatus: "cancelled",
     });

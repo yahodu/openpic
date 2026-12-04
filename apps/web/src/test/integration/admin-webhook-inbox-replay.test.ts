@@ -270,9 +270,11 @@ describe("§9.7 — the webhook inbox read", () => {
       page: { limit: number; hasMore: boolean; nextCursor: string | null };
     }>(response.clone());
 
-    // Assert
+    // Assert — the inbox is the one admin read whose body is scanned with the
+    // `admin` profile: `rawPayload` is legitimate for this audience (§0.15,
+    // schema §18.4) and `_id` is not.
     expect(response.status).toBe(200);
-    expectContractResponse(response, await response.clone().json());
+    expectContractResponse(response, await response.clone().json(), "admin");
     expect(served.data.map((row) => row.id)).toEqual([pending._id.toHexString()]);
     expect(served.data[0]?.id).not.toBe(applied._id.toHexString());
     expect(served.data[0]).not.toHaveProperty("_id");

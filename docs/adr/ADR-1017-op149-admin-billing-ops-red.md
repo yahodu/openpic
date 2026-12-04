@@ -17,7 +17,10 @@
   `apps/web/src/test/integration/admin-manual-subscription.test.ts`,
   `apps/web/src/test/integration/admin-webhook-inbox-replay.test.ts`,
   `apps/web/src/test/integration/admin-billing-reconciliation.test.ts`,
-  `apps/web/src/test/factories/subscription-row.ts` — and the modules the GREEN
+  `apps/web/src/test/factories/subscription-row.ts`, and one **additive** test-
+  utility change: `apps/web/src/test/helpers/contract-response.ts` gained an
+  optional `profile` argument (default `"default"`) so an admin body may be
+  scanned as `"admin"` — see round-2 below. The modules the GREEN
   owes: `apps/web/src/server/admin/subscription-patch.ts`,
   `apps/web/src/server/admin/billing-reconciliation.ts`,
   `apps/web/src/app/api/v1/admin/subscriptions/route.ts`,
@@ -96,6 +99,17 @@ instead; the inbox is the one read that serves the stored `rawPayload` verbatim
 (schema §18.4). `?status=`, `?planKey=` and `?graceEndingBefore=` are the §9.7
 dunning-cohort filters, compared against the stored fields.
 
+Every one of these bodies runs the shared `expectContractResponse` guard, so the
+projection is explicit rather than incidental: **no served row carries `_id` or
+`externalRefs`** (§0.15's always-forbidden pair — the property pins say so by
+name), and the inbox read is the one call that scans with the `admin` profile
+because `rawPayload` is legitimate for that audience and forbidden for every
+other. That is the same "the projection, never the row" rule the shipped tenant
+view already states (`server/services/subscriptions/view.ts` — `_id` and
+`externalRefs` "simply not declared"), and it is why the credit's `201` serves a
+ledger row without the refs array even though the stored row may eventually
+carry one.
+
 **D4 — the manual create writes an entitlement-effective row.** `POST
 /admin/subscriptions` → `201` with `status: "active"`, `activePlanKey` =
 `subscribedPlanKey` = `planKey`, `subscribedPlanVersion` = the plan's `version`,
@@ -140,28 +154,49 @@ database and requires the PATCH to change exactly `["audit_logs",
 would be a contract change this card does not make, so `domain_events` is
 deliberately outside the permitted set.
 
-## Evidence (measured at the test head `b98a36474d2d975fe1e62b7ff5352f7d1f793854`, `.worktrees/t_284eba91`)
+## Evidence (measured at the test head on `.worktrees/t_284eba91`)
 
-80 cases: 50 unit, 30 integration.
+80 cases: 50 unit, 30 integration. Re-measured after the round-2 fixes below —
+every number here is from a run, not from an estimate.
 
-- **Honest RED.** `Cannot find package` on all six suites, and `tsc -p
-apps/web/tsconfig.json --noEmit` reports exactly **9 `TS2307`** lines over the
-  **8** intended modules (the subscriptions collection route is imported by two
-  suites).
+- **Honest RED.** `Cannot find package` on all six suites (`@/server/admin/…`
+  twice, the six routes), and `tsc -p apps/web/tsconfig.json --noEmit` reports
+  exactly **9 `TS2307`** lines over the **8** intended modules (the subscriptions
+  collection route is imported by two suites).
 - **Type-correct RED.** With probe stubs at the eight paths, `tsc` exits `0`;
-  focused unit fails `50 failed (50)` at the stub's own throw and the four
-  integration suites fail `14 + 7 + 5 + 4` at status assertions (`expected 500 to
-be 422`, `… to be 201`, `… to be 200`, `… to be 404`) — never a harness error.
-- **Discriminating pins (near-fix probes, deleted).** A silent-copy
-  `subscriptionPatchUpdate` (every key copied, no whitelist) answers `35 failed |
-7 passed (42)` — the seven passes are the writable-field controls; an
-  always-match `reconciliationDiff` answers `6 failed | 2 passed (8)` — the two
-  passes are the match controls. The correct pure implementations answer
-  `50 passed (50)`. One test defect was found and fixed by that pass: two U2
-  cases claimed a status-only divergence while their fixtures also diverged the
-  mandate axis.
-- `eslint` 0 errors / 0 warnings on the seven delivered files; `prettier
---check` clean.
+  the four integration suites fail `4 + 7 + 14 + 5` at the case's own status
+  assertion (`expected 500 to be 200/201/404/409/422`, never a harness error).
+- **Discriminating pins (wrong probes, deleted).** A silent-copy
+  `subscriptionPatchUpdate` (every key copied, no whitelist) plus an always-match
+  `reconciliationDiff` answers `42 failed | 8 passed (50)` — the eight passes are
+  the writable-field and match controls. The correct pure implementations answer
+  `50 passed (50)`, so the unit pack is satisfiable as written and every
+  non-control case is load-bearing.
+- `eslint` (`--format stylish`, project config) exit 0 with no error and no
+  warning on the five test files; `prettier --check` clean.
+
+### Round-2 corrections (two defects found by the verification passes)
+
+A RED pack is only worth its failure messages, and two cases in the first cut
+would have failed a _correct_ implementation:
+
+- **The inbox body tripped its own never-return scan.** `expectContractResponse`
+  always scanned with the `default` profile, where `rawPayload` is forbidden
+  (`findForbiddenFields`' own table), yet the inbox read exists to serve it. The
+  shared helper now takes an optional `profile` (`NeverReturnProfile`,
+  default `"default"`) and the inbox case passes `"admin"`. The change is
+  additive: all 152 existing call sites keep the default scan.
+- **`CANCELLED` diverges both axes.** The reconciliation case asserted
+  `fields: ["status"]`, but the adapter's `STATUS_TABLE` maps Cashfree
+  `CANCELLED` to `{status: "cancelled", mandateStatus: "revoked"}`, so a live
+  `{active, active}` row diverges on both and `fields` is
+  `["mandateStatus", "status"]` (U2 sorts ascending). The pin now says what the
+  provider actually reports.
+
+The projection pins (`_id` and `externalRefs` absent from served rows) were added
+at the same time: they were previously enforced only implicitly, by the shared
+scan, which would have failed with "the response body carries a never-return
+field" instead of naming the rule.
 
 ## Open items (recorded, not hidden)
 

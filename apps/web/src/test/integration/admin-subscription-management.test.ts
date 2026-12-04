@@ -360,6 +360,11 @@ describe("§9.7 — the writable fields apply and are audited", () => {
     expectContractResponse(response, await response.clone().json());
     expect(served.id).toBe(subscriptionId);
     expect(served.status).toBe("past_due");
+    // §0.15: the served row is projected — the driver's `_id` and the routing
+    // `externalRefs` stay internal (`externalRefs` is on the always-forbidden
+    // list, which `expectContractResponse` also enforces).
+    expect(served).not.toHaveProperty("_id");
+    expect(served).not.toHaveProperty("externalRefs");
 
     const stored = await storedSubscription(subscriptionId);
     expect(stored.status).toBe("past_due");
@@ -437,6 +442,7 @@ describe("§9.7 — the dunning-cohort read", () => {
     expect(served.data[0]?.id).toBe(dueId);
     expect(served.data[0]?.status).toBe("past_due");
     expect(served.data[0]).not.toHaveProperty("_id");
+    expect(served.data[0]).not.toHaveProperty("externalRefs");
     expect(served.page.limit).toBeGreaterThan(0);
     expect(served.page.hasMore).toBe(false);
   });
@@ -538,6 +544,8 @@ describe("I4 — a manual credit is an integer, append-only ledger row", () => {
     expect(response.status).toBe(201);
     expectContractResponse(response, await response.clone().json());
     expect(served).toMatchObject({ kind: "credit", amountMinor: 49900, status: "succeeded" });
+    expect(served).not.toHaveProperty("_id");
+    expect(served).not.toHaveProperty("externalRefs");
 
     const ledger = await app.db.collection(COLLECTIONS.billingTransactions).find({}).toArray();
     expect(ledger).toHaveLength(1);
