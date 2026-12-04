@@ -1,3 +1,9 @@
+## [1.100.0](https://github.com/yahodu/openpic-webapp/compare/v1.99.0...v1.100.0) (2026-12-04)
+
+### Features
+
+- **admin:** OP-145 add GET /api/v1/admin/plans ([#1078](https://github.com/yahodu/openpic-webapp/issues/1078)) ([e4f6fc3](https://github.com/yahodu/openpic-webapp/commit/e4f6fc3941492132190f8bebbec4d664842ae435))
+
 ## [1.99.0](https://github.com/yahodu/openpic-webapp/compare/v1.98.0...v1.99.0) (2026-12-03)
 
 ### Features
