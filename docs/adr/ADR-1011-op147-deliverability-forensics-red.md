@@ -263,6 +263,41 @@ of `server/admin/dispatch-forensics`). The stubs were deleted and `git status
 record. `prettier --check` is clean, `eslint` exits 0 on the three specs, and the
 five ADR guard suites pass (`226 passed`).
 
+## Measured GREEN (and the three arms no honest route can pass)
+
+The GREEN ships on this branch as `07d1d81d` (the §9.5 surface), `c8d68037` (this
+record in place, §19.5, and the one docblock line the ruling authorised) and
+`87dada0a` (the registry's OpenAPI drift gate). `tsc` exits 0, `prettier` is
+clean, unit is `236` files / `4258` passed / `3` skipped, and integration is
+`46 / 51` on this pack. The five remaining arms fail for reasons no route code can
+change — they are test-side defects, corrected by the RED-fix card `t_42e66e79`
+and landed through `t_9dac57c4` (REVIEW + LAND). The three defects:
+
+1. **The audit arm forbids the fingerprints §9.1 requires.**
+   `admin-notification-suppressions.test.ts:276` scans the whole stored row with
+   `/\b[0-9a-f]{64}\b/`, while `admin-define-mutation.test.ts:227-228` pins
+   `actor.ipHash` / `actor.uaHash` as `^[a-f0-9]{64}$` — two salted SHA-256
+   digests that `adminAuditActor` (`audit-log.ts:153`) writes into every admin
+   row (ADR-1006 §D3). One row cannot satisfy both. Correction: keep the
+   `not.toContain(DIGEST)` arm and scope the 64-hex scan to `before`/`after`.
+2. **Two 403 arms count the sign-in's own OTP send.**
+   `admin-notification-resend.test.ts:497` and `:514` sign in inside the case
+   (`app.signIn`, `signInPlatformAdmin`), and the email-OTP sign-in writes one
+   `notificationDispatches` row (`auth.otp.email.requested`), so the count is 2
+   where 1 is expected. The route answers the right `403`. Correction: capture
+   the count after the sign-in and assert the refused call left it unchanged —
+   the shape `t_35aa5a8b` used for the four OP-146 arms.
+3. **Both 20/hour bursts freeze the clock after the session is minted.**
+   `admin-notification-resend.test.ts:412` and `:446` call
+   `vi.setSystemTime(2027-03-01)` after `signInPlatformAdmin`, but the session was
+   minted at the real instant with `expiresIn: getSessionTtlSeconds()`
+   (`auth/index.ts:208`, seven days), so the first burst call is
+   `401 authentication_required` — no route can accept an expired session.
+   `:443`'s literal `21` also misses the sign-in's OTP row (22). Correction: set
+   `SESSION_TTL_SECONDS` past the burst instant (read at call time,
+   `config/env.ts:480`) or freeze before the sign-in, and assert "rows before the
+   burst + 20".
+
 ## Assumptions and open questions (for the GREEN and the reviewer)
 
 1. **The resend happy path is pinned against a variable-free template.** The shipped
