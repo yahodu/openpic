@@ -46,7 +46,9 @@ export interface AdminMutationTarget {
     | "tenant"
     | "plan"
     | "notification_type"
-    | "notification_template";
+    | "notification_template"
+    | "notification_dispatch"
+    | "notification_suppression";
   readonly id: string;
 }
 

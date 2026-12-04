@@ -248,6 +248,41 @@ export const INDEX_SPECS: readonly IndexSpec[] = [
     ],
     partialFilterExpression: { status: "deferred" },
   },
+  // notification_dispatches — the §9.5 support read answers "why did this user
+  // not get this notification?" for one user, so it leads with `userId`
+  // (cross-tenant by contract; ADR-1011 §D3).
+  {
+    collection: COLLECTIONS.dispatches,
+    name: "dispatches_user_queued_at",
+    keys: [
+      ["userId", 1],
+      ["queuedAt", -1],
+    ],
+  },
+  // notification_dispatches — the §9.5 summary reads one type on one channel
+  // over a window; `channel` is usable only with `typeKey` (ADR-1011 §D1).
+  {
+    collection: COLLECTIONS.dispatches,
+    name: "dispatches_type_channel_queued_at",
+    keys: [
+      ["typeKey", 1],
+      ["channel", 1],
+      ["queuedAt", -1],
+    ],
+  },
+  // notification_dispatches — the reason-first skip audit ("every suppressed
+  // skip"). The predicate is a NON-EMPTY `skipReason`, so the index holds the
+  // skips only: the ledger stores `skipReason: null` on every non-skipped row
+  // (fan-out.ts:858, 1052, 1668). ADR-1011 §D3.
+  {
+    collection: COLLECTIONS.dispatches,
+    name: "dispatches_skip_reason_queued_at",
+    keys: [
+      ["skipReason", 1],
+      ["queuedAt", -1],
+    ],
+    partialFilterExpression: { skipReason: { $gt: "" } },
+  },
 
   // notificationDigests — one open bucket per (user, bucketKey); a flushed
   // bucket leaves the partial index and frees the key (schema §19.6, ADR-0120).
