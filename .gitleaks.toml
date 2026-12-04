@@ -52,4 +52,10 @@ regexes = [
   # range), the second the renamed fixture's value, exactly as OP-99's entry did.
   '''op136-observability-plan''',
   '''op136-observability''',
+  # The OP-148 face-model factory's candidate recognition model (ADR-1015): a
+  # model key, not a secret. The `SHADOW_MODEL_KEY` binding name and the value's
+  # entropy match gitleaks' generic-api-key heuristic, so the exact non-secret
+  # value is allowlisted (the same treatment the docs' modelKey example and every
+  # entry above receive).
+  '''insightface-antelopev3-2026-06''',
 ]
