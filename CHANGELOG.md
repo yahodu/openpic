@@ -1,3 +1,9 @@
+## [1.102.0](https://github.com/yahodu/openpic-webapp/compare/v1.101.0...v1.102.0) (2026-12-04)
+
+### Features
+
+- **admin:** OP-148 queue and pipeline health, requeue and face model registry ([#1082](https://github.com/yahodu/openpic-webapp/issues/1082)) ([7397774](https://github.com/yahodu/openpic-webapp/commit/7397774da02ff76f699f32848e82ced1c29a1ecb))
+
 ## [1.101.0](https://github.com/yahodu/openpic-webapp/compare/v1.100.0...v1.101.0) (2026-12-04)
 
 ### Features
