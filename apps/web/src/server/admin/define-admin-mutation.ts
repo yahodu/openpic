@@ -48,7 +48,9 @@ export interface AdminMutationTarget {
     | "notification_type"
     | "notification_template"
     | "notification_dispatch"
-    | "notification_suppression";
+    | "notification_suppression"
+    | "pipeline"
+    | "face_model";
   readonly id: string;
 }
 

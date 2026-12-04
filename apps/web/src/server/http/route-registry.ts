@@ -274,6 +274,22 @@ export const ROUTE_REGISTRY: readonly RouteRegistration[] = [
     true
   ),
   entry("/api/v1/admin/notifications:resend", ["POST"], "admin", "admin", "none", "§9.5", true),
+  // OP-148 §9.6: the pipeline console. Health is the read an operator polls for
+  // "is the worker keeping up?"; the bounded requeue, the registry write and the
+  // guarded promotion are audited `admin` mutations (§9.1 reason on each).
+  entry("/api/v1/admin/pipeline/health", ["GET"], "admin", "admin", "none", "§9.6", false),
+  entry("/api/v1/admin/pipeline/requeue", ["POST"], "admin", "admin", "none", "§9.6", true),
+  entry("/api/v1/admin/face-models", ["GET"], "admin", "admin", "none", "§9.6", false),
+  entry("/api/v1/admin/face-models/:modelKey", ["PATCH"], "admin", "admin", "none", "§9.6", true),
+  entry(
+    "/api/v1/admin/face-models/:modelKey/promote",
+    ["POST"],
+    "admin",
+    "admin",
+    "none",
+    "§9.6",
+    true
+  ),
   // OP-145 §9.3: the pricing console. Plans are policy that live subscriptions
   // point at, so every write is an audited `admin` mutation; the plan DELETE
   // exists only to refuse (§9.3 "Plans are never deleted"). The list read is the

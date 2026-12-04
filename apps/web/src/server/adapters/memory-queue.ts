@@ -9,7 +9,7 @@
  * (ADR-0685 §2).
  */
 import type { QueueEnvelope, QueueKey } from "../queue/envelope";
-import type { EnqueueResult, QueueMessage, WorkQueue } from "../queue/work-queue";
+import type { EnqueueResult, QueueMessage, QueueStats, WorkQueue } from "../queue/work-queue";
 import { systemClock, type Clock } from "../runtime/clock";
 
 /** One enqueued record, as the inspecting suites read it back. */
@@ -52,6 +52,21 @@ export function memoryWorkQueue(options: { readonly clock?: Clock } = {}): Memor
 
     get outbox(): readonly MemoryQueuedMessage[] {
       return outbox;
+    },
+
+    stats(queueKey: QueueKey): Promise<QueueStats> {
+      // A delayed `nack` is still backlog: it is waiting to be claimed again.
+      const waiting = entries.filter(
+        (entry) => !entry.done && !entry.inFlight && entry.record.queueKey === queueKey
+      );
+      const oldest = waiting.reduce<number | null>((earliest, entry) => {
+        const at = Date.parse(entry.record.envelope.enqueuedAt);
+        return earliest === null || at < earliest ? at : earliest;
+      }, null);
+      return Promise.resolve({
+        depth: waiting.length,
+        oldestEnqueuedAt: oldest === null ? null : new Date(oldest),
+      });
     },
 
     enqueue(envelope: QueueEnvelope, queueKey: QueueKey): Promise<EnqueueResult> {

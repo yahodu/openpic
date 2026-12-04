@@ -440,6 +440,22 @@ export const ADMIN_NOTIFICATION_ERROR_CODES = [
 export type AdminNotificationErrorCode = (typeof ADMIN_NOTIFICATION_ERROR_CODES)[number];
 
 /**
+ * Admin pipeline-console codes (contract §9.6).
+ *
+ * `backfill_incomplete` (`409`, `{ coveragePercent, required }`) refuses a face
+ * model promotion whose new embedding space has not reached 99.9 % backfill
+ * coverage — the images not yet embedded would go unsearchable the moment the
+ * switch moved. It is not a member of {@link ERROR_CODES}, which the server
+ * error catalogue pins to exactly the base Appendix A table, so it is appended
+ * to the client-facing enum and transported from its own table (OP-148).
+ * Append-only, like every other code.
+ */
+export const ADMIN_PIPELINE_ERROR_CODES = ["backfill_incomplete"] as const;
+
+/** A member of the closed {@link ADMIN_PIPELINE_ERROR_CODES} set. */
+export type AdminPipelineErrorCode = (typeof ADMIN_PIPELINE_ERROR_CODES)[number];
+
+/**
  * Codes a shared pipeline stage emits whose HTTP transport is defined by the
  * stage's own story (API contract §0.9) rather than by Appendix A.
  *
@@ -514,6 +530,7 @@ export const API_ERROR_CODES = [
   ...ADMIN_ERROR_CODES,
   ...ADMIN_PLAN_ERROR_CODES,
   ...ADMIN_NOTIFICATION_ERROR_CODES,
+  ...ADMIN_PIPELINE_ERROR_CODES,
 ] as const;
 
 /** A member of the {@link API_ERROR_CODES} set. */
@@ -543,7 +560,8 @@ export type AppErrorCode =
   | ComplianceErrorCode
   | AdminErrorCode
   | AdminPlanErrorCode
-  | AdminNotificationErrorCode;
+  | AdminNotificationErrorCode
+  | AdminPipelineErrorCode;
 
 /** Zod enum mirroring {@link API_ERROR_CODES}, for validating `error.code`. */
 export const errorCodeSchema = z.enum(API_ERROR_CODES);
