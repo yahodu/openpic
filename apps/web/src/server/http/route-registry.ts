@@ -243,8 +243,10 @@ export const ROUTE_REGISTRY: readonly RouteRegistration[] = [
   ),
   entry("/api/v1/admin/transport/health", ["GET"], "admin", "admin", "none", "§9.4", false),
   // OP-145 §9.3: the pricing console. Plans are policy that live subscriptions
-  // point at, so every route is an audited `admin` mutation; the plan DELETE
-  // exists only to refuse (§9.3 "Plans are never deleted").
+  // point at, so every write is an audited `admin` mutation; the plan DELETE
+  // exists only to refuse (§9.3 "Plans are never deleted"). The list read is the
+  // one surface that serves the stored `prices[].externalRefs` (ADR-1009).
+  entry("/api/v1/admin/plans", ["GET"], "admin", "admin", "none", "§9.3", false),
   entry(
     "/api/v1/admin/plans/:planKey",
     ["PATCH", "DELETE"],

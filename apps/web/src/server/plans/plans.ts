@@ -78,7 +78,8 @@ export const externalRefSchema = z.object({
  * Money is **integer minor units** — a float is rejected at the
  * `amountMinor` issue path (U1, Appendix A). `validFrom`/`validUntil` and
  * `externalRefs` live only in storage; the never-return rule (§0.15) strips
- * the refs from API responses.
+ * the refs from every API response except `GET /api/v1/admin/plans`, the admin
+ * read ADR-1009 makes an exception for.
  */
 export const priceSchema = z.object({
   priceKey: z.string().min(1),
