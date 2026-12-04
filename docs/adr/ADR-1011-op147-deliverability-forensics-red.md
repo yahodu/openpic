@@ -96,27 +96,28 @@ the database with `explain("executionStats")` on the exact filter the route buil
 `dispatches_user_queued_at` (`{userId:1, queuedAt:-1}`),
 `dispatches_type_channel_queued_at` (`{typeKey:1, channel:1, queuedAt:-1}`) and
 `dispatches_skip_reason_queued_at` (`{skipReason:1, queuedAt:-1}` with
-`partialFilterExpression: { skipReason: { $exists: true } }`) must appear as an
+`partialFilterExpression: { skipReason: { $gt: "" } })` must appear as an
 `IXSCAN`, with no `COLLSCAN` in the **winning** plan. `totalDocsExamined` must equal
 the number of matching rows — 1, 40, 40 and 30 in a seeded corpus of 2 071. The last
 two are the reason-first arms: `skipReason=suppressed` alone examines all 40
 `suppressed` rows, and the same query with the analytics window examines only the 30
 in-window ones, because the `queuedAt` suffix turns the window into an index range.
-**The predicate was measured, not assumed.** The first candidate was
-`{ skipReason: { $type: "string" } }`, and with that index present the planner
-answered both skip filters with a `COLLSCAN` (the winning plan carried no
-`indexName` at all), so the equality is not provably a subset of the `$type`
-bracket. Changing **only** the predicate to `{ skipReason: { $exists: true } }` with
-the same keys and name — the single fallback the card authorises — makes the planner
-answer both arms from the index (`docsExamined` 40 and 30). The
-cost is honest and recorded here: `$exists` keeps a stored `skipReason: null` in the
-index where `$type` would have dropped it, so the index covers the whole collection
-rather than the 70 skipped rows; the seek on `skipReason` is unaffected, and no
-narrower predicate the planner accepts is available at this head. Quiet-hours
-deferral stores `status: "deferred"`, not `"skipped"`, so a partial index on
-`status: "skipped"` would be the wrong shape — it would exclude exactly the rows a
-reason-first skip audit asks for. Rejected plans are
-deliberately not walked: Mongo routinely lists a `COLLSCAN` there that it never ran.
+**The predicate was measured, not assumed.** Four shapes were run at the RED head
+(`96488974`) with only the `partialFilterExpression` changing.
+`{ skipReason: { $type: "string" } }` and `{ status: "skipped" }` each leave both skip
+arms on a `COLLSCAN` (`expected [] to include 'dispatches_skip_reason_queued_at'`).
+`{ skipReason: { $exists: true } }` and `{ skipReason: { $gt: "" } }` each answer all four
+arms from the index (`docsExamined` 1 / 40 / 40 / 30). The adopted shape is
+`{ skipReason: { $gt: "" } }` — a non-empty `skipReason`, i.e. exactly the recorded skips:
+a 19-document probe keeps **0 of 12** stored `skipReason: null` entries under `$gt: ""`
+against **12 of 12** under `$exists`, so `$exists` indexes the collection while `$gt: ""`
+indexes the skips. `$gt: ""` excludes only the empty string, which is not a §9.5
+`skipReason` value, is stored by no writer, and is never carried into the filter (a blank
+parameter is ignored); an equality on a §9.5 reason implies `$gt: ""`, which is why the
+planner accepts it. Quiet-hours deferral stores `status: "deferred"`, not `"skipped"`, so a
+partial index on `status: "skipped"` would be the wrong shape — it would exclude exactly
+the rows a reason-first skip audit asks for. Rejected plans are deliberately not walked:
+Mongo routinely lists a `COLLSCAN` there that it never ran.
 
 **D3a — the three indexes are documented tenant-scope exceptions, and the exception
 list is owned by the TEST.** `dispatches` is a `TENANT_SCOPED_COLLECTIONS` member,
@@ -242,16 +243,18 @@ the allowed 20: expected 501 to be 200`, and all four plan arms at
   `dispatches_skip_reason_queued_at` arms. The file was 2 cases at the previous head
   and is 4 now, which is why the total moves 49 → 51.
 
-**Planner probe (the reason the predicate is `$exists`).** Declaring the three specs
+**Planner probe (the reason the predicate is not `$type`).** Declaring the three specs
 in a throwaway probe of `indexes.ts` (reverted; the file is untouched in this diff)
 turned the same file into `2 passed, 2 failed (4)`: the two existing arms passed
 (`docsExamined` 1 and 40) and both skip arms still answered `COLLSCAN`
 (`expected [] to include 'dispatches_skip_reason_queued_at'`) with
 `{ skipReason: { $type: "string" } }` as the partial predicate. Changing **only**
-the predicate to `{ skipReason: { $exists: true } }` — the fallback the delta card
-authorises for exactly this measurement — made it `4 passed (4)` with
-`docsExamined` 1, 40, 40 and 30. So the pins are satisfiable, the seed does not move
-either existing pin, and the shipped predicate is the measured one.
+the predicate to `{ skipReason: { $exists: true } }` made it `4 passed (4)` with
+`docsExamined` 1, 40, 40 and 30. The review then measured
+`{ skipReason: { $gt: "" } }` at this same head: also `4 passed (4)` with
+`docsExamined` 1, 40, 40 and 30, and 0 of 12 stored `skipReason: null` rows in the
+index against 12 of 12 for `$exists`, so the GREEN declares that narrower shape
+(§D3, assumption 9). No pin discriminates the predicate, so the RED pack is unchanged.
 
 The honest RED (stubs deleted) is `Cannot find package '@/…'` on the seven suites
 plus `TS2307` on the nine route/module imports (five route modules and four imports
@@ -296,15 +299,16 @@ five ADR guard suites pass (`226 passed`).
    `originalDispatchId`/`digestBucketId` absent unless a case overrides them — the
    fields the fan-out writes only on a redelivery or a digest-flush failure. No case
    asserts a default; every case that cares states its override.
-9. **The skip index's partial predicate is `{ skipReason: { $exists: true } }`, and
-   that is a measurement, not a preference.** The `$type: "string"` shape the delta
-   card names first was measured and the planner answered both skip arms with a
-   `COLLSCAN`; the card authorises the `$exists` fallback for exactly that
-   measurement and the planner then uses the index (`docsExamined` 40 and 30). The
-   GREEN must declare that predicate; declaring `$type` again would leave both skip
-   arms red. The trade-off is stated in §D3: `$exists` keeps a stored
-   `skipReason: null` in the index, so the index is collection-sized rather than
-   skip-sized, and no narrower predicate the planner accepts exists at this head.
+9. **The skip index's partial predicate is `{ skipReason: { $gt: "" } }`, and that is a
+   measurement, not a preference.** `{ skipReason: { $type: "string" } }` and
+   `{ status: "skipped" }` were each measured: both skip arms answer `COLLSCAN`, so a
+   GREEN that declares either leaves them red. `{ skipReason: { $exists: true } }` and
+   `{ skipReason: { $gt: "" } }` each answer all four arms (`docsExamined` 1 / 40 / 40 /
+   30); the narrower one is adopted because the ledger stores `skipReason: null` on every
+   non-skipped row, so `$exists` keeps 12 of 12 null rows in the index against 0 of 12 for
+   `$gt: ""`. The GREEN must declare `$gt: ""`; `$type` leaves both skip arms red and
+   `$exists` leaves the index collection-sized. This corrects the earlier claim that no
+   narrower planner-accepted predicate existed — the probe at the RED head falsified it.
 10. **The exception-list case reports one failure, not one per absent name.** The
     delta adds a third name to `DOCUMENTED_TENANT_SCOPE_EXCEPTIONS`, and the U1 walk
     still stops at the first undeclared name, so `indexes.test.ts` is `2 failed / 17

@@ -1955,7 +1955,7 @@ One row per (notification, channel) attempt — **including skips**.
 - `{status:1, queuedAt:1}` partial on `queued` — retry sweep
 - `{"providerRef.provider":1, "providerRef.messageId":1}` partial — delivery-receipt webhook → dispatch
 - `{typeKey:1, channel:1, queuedAt:-1}` — deliverability analytics
-- `{skipReason:1, queuedAt:-1}` partial on `skipReason` existing — the skip audit ("every suppressed skip"); the only lead that answers a reason-first support question
+- `{skipReason:1, queuedAt:-1}` partial on a non-empty `skipReason` — the skip audit ("every suppressed skip"); the only lead that answers a reason-first support question
 - `{expireAt:1}` TTL 0
 
 ### 19.6 `notificationDigests` & `notificationSuppressions`

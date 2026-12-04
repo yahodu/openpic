@@ -44,7 +44,7 @@ import { INDEX_SPECS, TENANT_SCOPED_COLLECTIONS, type IndexSpec } from "./indexe
  * `dispatches_user_queued_at { userId, queuedAt }`,
  * `dispatches_type_channel_queued_at { typeKey, channel, queuedAt }` and
  * `dispatches_skip_reason_queued_at { skipReason, queuedAt }` (partial on
- * `skipReason` existing) — the three §19.5 index shapes the §9.5 support
+ * a non-empty `skipReason`) — the three §19.5 index shapes the §9.5 support
  * surface names (OP-147, ADR-1011 §D3). The admin ledger read is **cross-tenant
  * by contract**: the question it answers is "why did *this user* not get this
  * notification?", and `userId` is a global identity, so the query carries no
