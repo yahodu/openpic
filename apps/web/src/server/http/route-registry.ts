@@ -242,6 +242,38 @@ export const ROUTE_REGISTRY: readonly RouteRegistration[] = [
     false
   ),
   entry("/api/v1/admin/transport/health", ["GET"], "admin", "admin", "none", "§9.4", false),
+  // OP-147 §9.5: the deliverability support surface. The ledger reads are
+  // role-and-2FA gated like every admin route; the two mutations carry §9.1's
+  // reason and one audit row each.
+  entry("/api/v1/admin/notification-dispatches", ["GET"], "admin", "admin", "none", "§9.5", false),
+  entry(
+    "/api/v1/admin/notification-dispatches/summary",
+    ["GET"],
+    "admin",
+    "admin",
+    "none",
+    "§9.5",
+    false
+  ),
+  entry(
+    "/api/v1/admin/notification-suppressions",
+    ["GET"],
+    "admin",
+    "admin",
+    "none",
+    "§9.5",
+    false
+  ),
+  entry(
+    "/api/v1/admin/notification-suppressions/:id",
+    ["DELETE"],
+    "admin",
+    "admin",
+    "none",
+    "§9.5",
+    true
+  ),
+  entry("/api/v1/admin/notifications:resend", ["POST"], "admin", "admin", "none", "§9.5", true),
   // OP-145 §9.3: the pricing console. Plans are policy that live subscriptions
   // point at, so every route is an audited `admin` mutation; the plan DELETE
   // exists only to refuse (§9.3 "Plans are never deleted").

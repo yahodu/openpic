@@ -81,7 +81,9 @@ export type AuditTargetKind =
   | "tenant"
   | "plan"
   | "notification_type"
-  | "notification_template";
+  | "notification_template"
+  | "notification_dispatch"
+  | "notification_suppression";
 
 /** One `auditLogs` document, minus the two instants the writer stamps (§D2). */
 export interface AuditLogEntry {
