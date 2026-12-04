@@ -154,10 +154,13 @@ database and requires the PATCH to change exactly `["audit_logs",
 would be a contract change this card does not make, so `domain_events` is
 deliberately outside the permitted set.
 
-## Evidence (measured at the test head on `.worktrees/t_284eba91`)
+## Evidence (measured on the working tree that is `bf89387c`, `.worktrees/t_284eba91`)
 
 80 cases: 50 unit, 30 integration. Re-measured after the round-2 fixes below —
-every number here is from a run, not from an estimate.
+every number here is from a run, not from an estimate. The measured head is
+`bf89387c` (`test(admin): OP-149 correct two unsatisfiable RED arms`); the probe
+stubs, the wrong-probe mutations and the stub files themselves are deleted, so
+the record's tree carries only tests, the factory and this ADR.
 
 - **Honest RED.** `Cannot find package` on all six suites (`@/server/admin/…`
   twice, the six routes), and `tsc -p apps/web/tsconfig.json --noEmit` reports
