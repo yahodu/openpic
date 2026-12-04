@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { GET as getAdminPlans } from "@/app/api/v1/admin/plans/route";
 import { GET as getPublicPlans } from "@/app/api/v1/plans/route";
+import { COLLECTIONS } from "@/server/db/collections";
 import type { Plan } from "@/server/plans/plans";
 import { seedPlans } from "@/server/plans/seed-plans";
 
@@ -238,5 +239,86 @@ describe("GET /api/v1/admin/plans (§9.3) — I5: includeInactive widens to reti
     expect(widenedResponse.status).toBe(200);
     const widenedBody = (await widenedResponse.json()) as ServedBody;
     expect(widenedBody.data.map((plan) => plan.key)).toContain("legacy");
+  });
+});
+
+/**
+ * A third active tier whose price ref carries a **stored** `meta` — a key
+ * `externalRefSchema` (`@/server/plans/plans`) does not declare.
+ *
+ * The seed path (`seedPlans`) parses the catalogue, so an extra key cannot
+ * arrive through it; this document is inserted into the collection as the
+ * stored state that a widened schema, a migration or a hand fix leaves behind.
+ * The cast is the fixture's whole point: the factory is a plain-object builder,
+ * so nothing rejects the extra key on the way to the collection.
+ *
+ * @returns A valid plan document carrying one ref with an undeclared `meta`.
+ */
+function storedMetaTier(): Plan {
+  return makePlan({
+    key: "probe-meta",
+    name: "Probe meta",
+    tierRank: 2,
+    active: true,
+    prices: [
+      makePrice({
+        priceKey: "probe-meta-inr",
+        externalRefs: [
+          { ...SEEDED_REF, meta: { linkedAt: "stored" } },
+        ] as unknown as Plan["prices"][number]["externalRefs"],
+      }),
+    ],
+  });
+}
+
+/** The stored plan document as the anti-vacuity guard reads it back. */
+interface StoredProbeTier {
+  readonly prices: ReadonlyArray<{
+    readonly externalRefs: ReadonlyArray<{ readonly meta?: unknown }>;
+  }>;
+}
+
+describe("GET /api/v1/admin/plans (§9.3) — I6: a STORED externalRefs.meta is stripped", () => {
+  afterAll(async () => {
+    await app.db.collection(COLLECTIONS.plans).deleteOne({ key: "probe-meta" });
+  });
+
+  it("serves the stored ref with exactly the schema §14.1 keys and no banned key anywhere", async () => {
+    await app.db.collection(COLLECTIONS.plans).insertOne({ ...storedMetaTier() });
+
+    // The fixture really reaches the collection with the extra key: a strip
+    // that happened on the way *in* would make every assertion below vacuous.
+    const stored = await app.db
+      .collection(COLLECTIONS.plans)
+      .findOne<StoredProbeTier>({ key: "probe-meta" });
+    expect(stored, "the stored `probe-meta` tier must be readable").not.toBeNull();
+    expect(
+      stored?.prices[0]?.externalRefs[0]?.meta,
+      "this case proves nothing unless the stored ref carries the extra `meta`"
+    ).toEqual({ linkedAt: "stored" });
+
+    const response = await getAdminPlans(adminListRequest(admin));
+    expect(response.status).toBe(200);
+    const body = (await response.json()) as ServedBody;
+
+    const probe = body.data.find((plan) => plan.key === "probe-meta");
+    expect(probe, "the admin list must serve the stored `probe-meta` tier").toBeDefined();
+    const price = probe?.prices.find((entry) => entry.priceKey === "probe-meta-inr");
+    expect(price, "the served plan must carry its `probe-meta-inr` price").toBeDefined();
+
+    const refs = price?.externalRefs;
+    expect(Array.isArray(refs), "the admin list must serve prices[].externalRefs").toBe(true);
+    expect(refs).toHaveLength(1);
+
+    const ref = refs?.[0] ?? {};
+    expect(
+      Object.keys(ref).sort(),
+      "a served externalRef must carry exactly the schema §14.1 keys, even when the stored ref carries a `meta`"
+    ).toEqual(REF_KEYS);
+    expect(ref, "the stored `meta` must be stripped from the served ref").toEqual(SEEDED_REF);
+    expect(
+      bannedKeyPaths(body),
+      "the admin plan list must never return a banned key; a stored `meta` must be stripped before the wire"
+    ).toEqual([]);
   });
 });
