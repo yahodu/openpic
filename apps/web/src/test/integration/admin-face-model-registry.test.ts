@@ -194,6 +194,7 @@ describe("I4: the face-model registry (§9.6, schema §17.2)", () => {
     expect(after.spaceKey).toBe(SHADOW_SPACE_KEY);
 
     expect(await settingsSnapshot()).toBe(settingsBefore);
+    expect(await app.db.collection(COLLECTIONS.auditLogs).countDocuments({})).toBe(1);
   });
 
   it("I4: refuses a threshold patch with no reason and writes nothing", async () => {

@@ -13,7 +13,6 @@ import {
 import { makeIdentity, startTestApp, type TestApp } from "../helpers/authed-app";
 import { adminRequest, signInPlatformAdmin, type AdminCaller } from "../helpers/admin-session";
 import { expectContractResponse } from "../helpers/contract-response";
-import { outboxLength } from "../helpers/selfie-flow";
 
 /**
  * I3 — queue and pipeline health (OP-148 §1, contract §9.6; schema §18.2,
@@ -55,7 +54,9 @@ import { outboxLength } from "../helpers/selfie-flow";
  *     the contract example's display label, because that is what `stats(queueKey)`
  *     is asked for;
  *   - `workers` carries `lastHeartbeatAt` as the stored `lastSeenAt` in ISO form
- *     and `status` from the pure classifier (`@/server/admin/worker-health`);
+ *     and `status` from the pure classifier (`@/server/admin/worker-health`); the
+ *     case matches those three fields, so §9.6's `inFlight` and
+ *     `throughputPerMin` are allowed to ride along;
  *   - `work` counts `status` values on the work rows: `queued` and `processing`
  *     are the two this card pins; the failed/dead-letter tallies are the
  *     GREEN's business;
@@ -172,6 +173,17 @@ function queueEntry(body: HealthBody, queueKey: string): HealthBody["queues"][nu
   return entry;
 }
 
+/**
+ * One queue's depth in a health body, 0 when the key is absent.
+ *
+ * @param body - The health body.
+ * @param queueKey - The physical queue key to read.
+ * @returns The reported depth.
+ */
+function queueDepth(body: HealthBody, queueKey: string): number {
+  return body.queues.find((candidate) => candidate.queueKey === queueKey)?.depth ?? 0;
+}
+
 /** A `GET /api/v1/admin/pipeline/health` request as `caller` sends it. */
 function healthRequest(cookie?: string): Request {
   return adminRequest("/api/v1/admin/pipeline/health", {
@@ -272,7 +284,7 @@ describe("I3: the pipeline health read (§9.6)", () => {
     expect(body.workers.map((worker) => worker.workerId).sort()).toEqual(["w-fresh", "w-stale"]);
 
     const stale = body.workers.find((worker) => worker.workerId === "w-stale");
-    expect(stale).toEqual({
+    expect(stale).toMatchObject({
       workerId: "w-stale",
       lastHeartbeatAt: staleAt.toISOString(),
       status: "unhealthy",
@@ -287,9 +299,9 @@ describe("I3: the pipeline health read (§9.6)", () => {
   });
 
   it("I3: reports each queue's depth, oldest age, priority and provider", async () => {
-    // Nothing else in this file enqueues, so the two logical queues are read
-    // from an outbox that already holds only what this case put there.
-    const before = outboxLength();
+    // The in-memory outbox is not cleared between cases, so each queue's depth
+    // is measured against this case's own baseline rather than zero.
+    const before = await readHealth();
     const queue = getWorkQueue();
     const oldest = new Date(Date.now() - 120_000);
 
@@ -312,7 +324,7 @@ describe("I3: the pipeline health read (§9.6)", () => {
     expect(image).toMatchObject({
       queueKey: "q:image",
       priority: "normal",
-      depth: before + 2,
+      depth: queueDepth(before, "q:image") + 2,
       provider: "memory",
     });
     expect(image.oldestAgeSeconds).toBeGreaterThanOrEqual(120);
@@ -321,7 +333,7 @@ describe("I3: the pipeline health read (§9.6)", () => {
     expect(queueEntry(body, "q:selfie")).toMatchObject({
       queueKey: "q:selfie",
       priority: "high",
-      depth: 1,
+      depth: queueDepth(before, "q:selfie") + 1,
       provider: "memory",
     });
   });

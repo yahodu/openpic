@@ -226,6 +226,35 @@ and a route body schema that declared `reason` itself answered
 - e2e: the card's `e2e_api_playwright` list is empty and these are JSON routes
   with no server-component surface.
 
+## Review round 1 corrections
+
+The reviewer reproduced the RED at `0a50ca0f` and asked for three test-side
+changes; no production module or contract decision moved, so D1–D9 stand
+unchanged.
+
+1. **The worker row is matched, not deep-equalled** (`admin-pipeline-health`,
+   the I3 stale-heartbeat case). `toEqual` on `{workerId, lastHeartbeatAt,
+status}` forbade the `inFlight` and `throughputPerMin` fields §9.6 itself
+   serves (`docs/API Contract.md:3105-3106`) and the shipped heartbeat stores,
+   so a contract-faithful route reddened. `toMatchObject` pins the three fields
+   this card owns and lets the rest ride along; the docblock says so.
+2. **Queue depth is baselined per queue key** (same file, the I3 depth case).
+   The old case started from the whole in-memory outbox length and added 2,
+   while `depth` is per queue key — the `q:selfie` arm even asserted `1` against
+   an unfixed value. The case now reads the health body once before enqueueing
+   and compares each key against its own baseline (`queueDepth(before, key) + n`),
+   so a route is measured on what this case added, not on residue from other
+   cases.
+3. **The admitted threshold PATCH pins its audit row**
+   (`admin-face-model-registry`). D8 and `defineAdminMutation` promise exactly
+   one `audit_logs` row on an admitted mutation; requeue and promotion asserted
+   it and the registry patch did not. The case now asserts
+   `countDocuments({}) === 1` after the `platformSettings` byte comparison.
+
+Re-measured after those edits: `tsc` still prints `TS2307` for exactly the seven
+owed modules and no other diagnostic, the four integration files still fail to
+load with no case run, and `prettier --check` is clean on the two edited specs.
+
 ## Consequences
 
 The GREEN can build the five routes and the two pure modules from the six specs
