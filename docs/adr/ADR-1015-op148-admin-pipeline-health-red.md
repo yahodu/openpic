@@ -169,6 +169,23 @@ At the base head `8f155a78` (worktree `t_f7bf76a7`, `pnpm install
 - `tsc -p apps/web/tsconfig.json --noEmit`: `TS2307` on exactly the seven
   imports, no other diagnostic.
 
+Re-measured after the two delivery commits (`eb0f4353` the pack, `8a9d7775` the
+gitleaks allowlist), so these numbers describe the head a reviewer reads:
+
+- `vitest run --project unit` (full project): **236 files passed, 2 failed** —
+  the two failures are exactly the new specs, `Tests 4258 passed | 3 skipped`,
+  so the pack costs the existing unit suite nothing;
+- `vitest run --project integration <the four files>`: **4 files failed, no
+  tests run**, each with `Cannot find package '@/app/api/v1/admin/…'`;
+- the PR's `ci` job prints `TS2307` for exactly the seven modules
+  (`face-models/[modelKey]/promote/route`, `face-models/route`,
+  `face-models/[modelKey]/route`, `pipeline/health/route`,
+  `pipeline/requeue/route`, `@/server/admin/face-model-coverage`,
+  `@/server/admin/worker-health`) and nothing else; `lint`, `secret-scan`,
+  `audit`, `env-changes`, both `validate-*` and CodeQL pass. `unit_test` and
+  `test_coverage` fail with the same missing modules — the RED-by-design shape
+  of ADR-0306.
+
 Throwaway near-fix modules at the seven intended paths (deleted afterwards, no
 stub left in the tree) read `7 passed (7)` unit and `26 passed (26)` integration
 across the four files, `tsc` exit 0 — so every one of the 33 cases is
