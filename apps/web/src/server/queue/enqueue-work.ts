@@ -6,7 +6,7 @@
  * never a failed user request: the item stays `queued` with no `queueRef`, the
  * sweep re-enqueues it, and the failure is a `warn` (§18.1).
  */
-import { ObjectId, type Db } from "mongodb";
+import { ObjectId, type ClientSession, type Db } from "mongodb";
 
 import type { CollectionName } from "../db/collections";
 import type { Logger } from "../logging";
@@ -50,6 +50,8 @@ export interface EnqueueWorkOptions {
   /** Optional so a caller that forwards its own optional logger type-checks. */
   readonly logger?: Logger | undefined;
   readonly clock?: Clock;
+  /** Runs the `queueRef` write in the caller's transaction, when it has one. */
+  readonly session?: ClientSession;
 }
 
 /**
@@ -89,7 +91,8 @@ export async function enqueueWork(options: EnqueueWorkOptions): Promise<{ enqueu
         $set: {
           "processing.queueRef": { queueKey, provider: options.queue.provider, messageId },
         },
-      }
+      },
+      options.session === undefined ? {} : { session: options.session }
     );
     return { enqueued: true };
   } catch (error) {

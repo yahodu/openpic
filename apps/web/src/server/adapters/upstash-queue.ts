@@ -18,7 +18,7 @@ import { z } from "zod";
 
 import type { Logger } from "../logging";
 import { queueEnvelopeSchema, type QueueEnvelope, type QueueKey } from "../queue/envelope";
-import type { EnqueueResult, QueueMessage, WorkQueue } from "../queue/work-queue";
+import type { EnqueueResult, QueueMessage, QueueStats, WorkQueue } from "../queue/work-queue";
 import { UpstreamContractError, classifyTransportFailure } from "./transport-error";
 
 /** The provider key recorded in `processing.queueRef.provider`. */
@@ -32,6 +32,12 @@ const pushResultSchema = z.object({ result: z.number() });
 
 /** The documented answer to `RPOP key count`: the popped payloads, or null when empty. */
 const popResultSchema = z.object({ result: z.array(z.string()).nullable() });
+
+/** The documented answer to `LLEN`: the list length. */
+const lengthResultSchema = z.object({ result: z.number().int().nonnegative() });
+
+/** The documented answer to `LINDEX`: the element, or null at either end. */
+const indexResultSchema = z.object({ result: z.string().nullable() });
 
 /**
  * Per-request budget used when no `timeoutMs` is passed (ADR-0683 §2).
@@ -145,6 +151,49 @@ export function createUpstashQueue(options: UpstashQueueOptions): WorkQueue {
 
   return {
     provider: PROVIDER,
+
+    async stats(queueKey: QueueKey): Promise<QueueStats> {
+      // LPUSH puts a message on the head and RPOP drains the tail, so the oldest
+      // (next to be claimed) is the list's last element.
+      const { result: depth } = await query(
+        lengthResultSchema,
+        ["LLEN", queueKey],
+        "stats",
+        queueKey,
+        "Upstash queue response did not match the LLEN contract."
+      );
+      if (depth === 0) {
+        return { depth, oldestEnqueuedAt: null };
+      }
+
+      const { result: payload } = await query(
+        indexResultSchema,
+        ["LINDEX", queueKey, "-1"],
+        "stats",
+        queueKey,
+        "Upstash queue response did not match the LINDEX contract."
+      );
+      if (payload === null) {
+        return { depth, oldestEnqueuedAt: null };
+      }
+
+      let raw: unknown;
+      try {
+        raw = JSON.parse(payload);
+      } catch (cause) {
+        throw contractViolation("A queued message was not JSON.", "stats", queueKey, cause);
+      }
+      const envelope = queueEnvelopeSchema.safeParse(raw);
+      if (!envelope.success) {
+        throw contractViolation(
+          "A queued message did not match the §10.4 envelope.",
+          "stats",
+          queueKey,
+          envelope.error
+        );
+      }
+      return { depth, oldestEnqueuedAt: new Date(envelope.data.enqueuedAt) };
+    },
 
     async enqueue(envelope: QueueEnvelope, queueKey: QueueKey): Promise<EnqueueResult> {
       await query(

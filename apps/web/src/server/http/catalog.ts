@@ -2,6 +2,7 @@ import type {
   AccountErrorCode,
   AdminErrorCode,
   AdminNotificationErrorCode,
+  AdminPipelineErrorCode,
   AdminPlanErrorCode,
   AppErrorCode,
   AuthErrorCode,
@@ -725,6 +726,24 @@ export const ADMIN_NOTIFICATION_ERROR_TRANSPORT: Readonly<
 };
 
 /**
+ * Transport for the admin pipeline-console codes (contract §9.6).
+ *
+ * Kept out of {@link ERROR_CATALOG} for the same reason as the other admin
+ * tables: it stays the exact base Appendix A copy. `backfill_incomplete` is
+ * `409`, non-retryable, and carries `details { coveragePercent, required }` —
+ * the promotion is refused until the new space's backfill catches up.
+ */
+export const ADMIN_PIPELINE_ERROR_TRANSPORT: Readonly<
+  Record<AdminPipelineErrorCode, ErrorCatalogEntry>
+> = {
+  backfill_incomplete: {
+    status: 409,
+    retryable: false,
+    message: "The candidate space's backfill coverage is below the promotion threshold.",
+  },
+};
+
+/**
  * Every client-facing code's transport: Appendix A first, then the pipeline,
  * auth, request-shape, internal, account, notification and tenancy tables.
  */
@@ -748,6 +767,7 @@ const TRANSPORT: Readonly<Record<AppErrorCode, ErrorCatalogEntry>> = {
   ...ADMIN_ERROR_TRANSPORT,
   ...ADMIN_PLAN_ERROR_TRANSPORT,
   ...ADMIN_NOTIFICATION_ERROR_TRANSPORT,
+  ...ADMIN_PIPELINE_ERROR_TRANSPORT,
 };
 
 /**

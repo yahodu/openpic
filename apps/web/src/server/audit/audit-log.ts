@@ -83,7 +83,9 @@ export type AuditTargetKind =
   | "notification_type"
   | "notification_template"
   | "notification_dispatch"
-  | "notification_suppression";
+  | "notification_suppression"
+  | "pipeline"
+  | "face_model";
 
 /** One `auditLogs` document, minus the two instants the writer stamps (§D2). */
 export interface AuditLogEntry {

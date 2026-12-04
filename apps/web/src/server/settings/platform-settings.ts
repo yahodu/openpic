@@ -28,9 +28,14 @@ import { systemClock, type Clock } from "@/server/runtime/clock";
  * TTL is deterministic under `fixedClock(start, stepMs)` (ADR-0007).
  */
 
-/** The collection and singleton identity of the settings document. */
-const PLATFORM_SETTINGS_COLLECTION = "platformSettings";
-const SINGLETON_ID = "singleton";
+/** The collection the settings singleton lives in. */
+export const PLATFORM_SETTINGS_COLLECTION = "platformSettings";
+
+/** The id of the one settings document. */
+export const PLATFORM_SETTINGS_SINGLETON_ID = "singleton";
+
+/** Internal alias of {@link PLATFORM_SETTINGS_SINGLETON_ID}. */
+const SINGLETON_ID = PLATFORM_SETTINGS_SINGLETON_ID;
 
 /** Recommended cache lifetime; overridable per call and asserted only by shape. */
 const DEFAULT_TTL_MS = 30_000;

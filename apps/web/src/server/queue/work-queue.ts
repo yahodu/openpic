@@ -19,11 +19,21 @@ export interface QueueMessage {
   readonly envelope: QueueEnvelope;
 }
 
+/** One physical queue's backlog, as `/admin/pipeline/health` reports it (OP-148). */
+export interface QueueStats {
+  /** Messages waiting to be claimed: enqueued, not acked and not in flight. */
+  readonly depth: number;
+  /** When the oldest waiting message was enqueued, or `null` when empty. */
+  readonly oldestEnqueuedAt: Date | null;
+}
+
 /** The queue-swap surface of contract §10.4. */
 export interface WorkQueue {
   /** The provider key that lands in `processing.queueRef.provider`. */
   readonly provider: string;
   enqueue(envelope: QueueEnvelope, queueKey: QueueKey): Promise<EnqueueResult>;
+  /** The backlog on `queueKey`, so an operator can see whether it keeps up. */
+  stats(queueKey: QueueKey): Promise<QueueStats>;
   /** Claim up to `max` messages from `queueKey`, in FIFO order. */
   claim(queueKey: QueueKey, max: number): Promise<QueueMessage[]>;
   /** Drop a claimed message permanently. */
