@@ -246,6 +246,18 @@ async function auditRows(): Promise<AuditRow[]> {
   return (await app.db.collection(COLLECTIONS.auditLogs).find({}).toArray()) as AuditRow[];
 }
 
+/**
+ * Drop the ledger rows the arrange's own sign-in wrote.
+ *
+ * The harness sign-in is the real email-OTP handshake, and its verification
+ * send is itself a dispatch (`auth.otp.email.requested`). A case that signs a
+ * caller in *inside* the case would otherwise measure that arrange row instead
+ * of the row it seeded — the same fix OP-146 applied to the template arms.
+ */
+async function clearDispatches(): Promise<void> {
+  await app.db.collection(COLLECTIONS.dispatches).deleteMany({});
+}
+
 describe("POST /admin/notifications:resend — a new ledger row (§9.5)", () => {
   it("I3: re-renders from the current template into a new row linked by originalDispatchId", async () => {
     const tenantId = new ObjectId();
@@ -410,14 +422,20 @@ describe("POST /admin/notifications:resend — a new ledger row (§9.5)", () => 
   });
 
   it("I5: answers 429 on the 21st resend within the hour and writes nothing more", async () => {
-    const burstAdmin = await signInPlatformAdmin(app, "op147-resend-burst");
-    const original = await seedDeliverable();
-
     // One anchored window for the whole burst (ADR-1011 §D7): the 20 allowed
     // calls and the 21st denial all read the same instant, so the cap is
     // measured as a fact rather than against a window that may roll over.
+    // The clock is frozen *before* the sign-in because the session is minted
+    // with the 7-day TTL from the same `Date`: a session created on the real
+    // clock would already be expired at the anchored instant.
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(BURST_INSTANT);
+
+    const burstAdmin = await signInPlatformAdmin(app, "op147-resend-burst");
+    const original = await seedDeliverable();
+    // The arrange's own rows (the sign-in's OTP dispatch, the seeded original)
+    // are the baseline the burst must add exactly 20 rows to.
+    const rowsBeforeBurst = await app.db.collection(COLLECTIONS.dispatches).countDocuments({});
 
     for (let attempt = 1; attempt <= 20; attempt += 1) {
       const allowed = await resend(
@@ -440,17 +458,18 @@ describe("POST /admin/notifications:resend — a new ledger row (§9.5)", () => 
     expect(body.error.code).toBe("rate_limited");
     expect(denied.headers.get("retry-after")).not.toBeNull();
     expect(await app.db.collection(COLLECTIONS.dispatches).countDocuments({})).toBe(beforeDenial);
-    expect(beforeDenial).toBe(21);
+    expect(beforeDenial).toBe(rowsBeforeBurst + 20);
   });
 
   it("I5: keeps the cap per admin, so a second operator can still resend", async () => {
+    // Same anchored window as the 21st-resend case (ADR-1011 §D7), frozen
+    // before either session is minted so both are live at the anchored instant.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(BURST_INSTANT);
+
     const burstAdmin = await signInPlatformAdmin(app, "op147-resend-burst-owner");
     const secondAdmin = await signInPlatformAdmin(app, "op147-resend-burst-other");
     const original = await seedDeliverable();
-
-    // Same anchored window as the 21st-resend case (ADR-1011 §D7).
-    vi.useFakeTimers({ toFake: ["Date"] });
-    vi.setSystemTime(BURST_INSTANT);
 
     for (let attempt = 1; attempt <= 20; attempt += 1) {
       const allowed = await resend(
@@ -484,6 +503,7 @@ describe("the admin label on the resend (§9.1)", () => {
 
   it("refuses a signed-in non-admin's resend with 403", async () => {
     const member = await app.signIn(makeIdentity("op147-resend-member"));
+    await clearDispatches();
     const original = await seedDeliverable();
 
     const response = await resend(
@@ -501,6 +521,7 @@ describe("the admin label on the resend (§9.1)", () => {
     const noSecondFactor = await signInPlatformAdmin(app, "op147-resend-no-2fa", {
       twoFactor: false,
     });
+    await clearDispatches();
     const original = await seedDeliverable();
 
     const response = await resend(

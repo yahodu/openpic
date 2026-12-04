@@ -273,7 +273,14 @@ describe("DELETE /admin/notification-suppressions/{id} (§9.5)", () => {
     });
     expect(audit?.after).toEqual({});
     expect(JSON.stringify(audit)).not.toContain(DIGEST);
-    expect(/\b[0-9a-f]{64}\b/.test(JSON.stringify(audit))).toBe(false);
+    // The 64-hex scan covers the two snapshots, not the whole row: every admin
+    // row carries `actor.ipHash` / `actor.uaHash`, the two salted request
+    // fingerprints §9.1 requires (ADR-1006 §D3, written by `adminAuditActor`),
+    // so a whole-row scan would forbid what the contract mandates. A digest
+    // reaching `before` or `after` is the leak this arm forbids.
+    expect(JSON.stringify({ before: audit?.before, after: audit?.after })).not.toMatch(
+      /[0-9a-f]{64}/
+    );
     expect(audit?.actor).not.toHaveProperty("ip");
   });
 
