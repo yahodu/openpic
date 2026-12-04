@@ -11,7 +11,7 @@ import { adminRequest, signInPlatformAdmin, type AdminCaller } from "../helpers/
 
 /**
  * Integration / contract — `GET /api/v1/admin/plans` (OP-145 F1, contract §9.3 +
- * §0.15, schema §14.1; ADR-1009 decision, ADR-1012 this pin).
+ * §0.15, schema §14.1; ADR-1009 decision, ADR-1013 this pin).
  *
  * The vendor reference on a plan price is the one field the never-return table
  * makes an exception for: `prices[].externalRefs` is served by the **admin**
@@ -35,7 +35,7 @@ import { adminRequest, signInPlatformAdmin, type AdminCaller } from "../helpers/
  * Only the wire shape is pinned: no internal projection module is named, so the
  * implementation is free to place the mapping anywhere.
  *
- * ## Assumptions recorded in ADR-1012
+ * ## Assumptions recorded in ADR-1013
  *
  * - The envelope is `{ data }`, the list convention every catalogue route in
  *   this repo already uses (§3.1 `/plans`, §9.2 `/admin/users`).

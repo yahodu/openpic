@@ -1,4 +1,4 @@
-# ADR-1012 — the admin plan list's prices[].externalRefs is exactly {provider, env, kind, id}
+# ADR-1013 — the admin plan list's prices[].externalRefs is exactly {provider, env, kind, id}
 
 - Status: Accepted (TEST; characterization pin)
 - Date: 2026-12-04
@@ -8,16 +8,19 @@
   squash `e4f6fc39`)
 - Branch: `OP-145-task-admin-plans-list-pin`
 - Worktree: `/root/openpic/openpic-webapp/.worktrees/OP-145-task-admin-plans-list-pin`
-- Number: **pool draw `1012`** from the `unallocated (future lanes)` pool
+- Number: **pool draw `1013`** from the `unallocated (future lanes)` pool
   (ADR-0300 §11 item 18; the `0300`–`0319` block is exhausted). The card
   allocated `1010` on 2026-12-03, when the highest record in flight was `1008`;
   by this cut `1010` is **consumed** by
   [ADR-1010](ADR-1010-op146-admin-notification-catalogue-red.md) (OP-146, on the
-  trunk at `586a16d9`) and `1011` is held by open PR
-  [#1077](https://github.com/yahodu/openpic-webapp/pull/1077) (OP-147). A number
-  is consumed once and never reissued, so this record takes `1012`. The four
-  pool-mirror cells in `docs/adr/README.md` advance `1011` → `1012`; no cell is
-  lowered.
+  trunk at `586a16d9`), `1011` is held by open PR
+  [#1077](https://github.com/yahodu/openpic-webapp/pull/1077) (OP-147) and
+  `1012` is reserved by the non-done card `t_359daf5b` (OP-147 follow-up RED,
+  which draws `1012` for its own record and has no PR yet). Both extra
+  sources are part of a pool draw's four-source sweep (ADR-0300 §13 item 30);
+  a number is consumed or reserved once and never reissued, so this record
+  takes `1013`. The four pool-mirror cells in `docs/adr/README.md` advance
+  `1012` → `1014`; no cell is lowered.
 - **Consumers:** `apps/web/src/test/integration/admin-plan-list.test.ts`
 - Relates to: [ADR-1009](ADR-1009-admin-plan-list-externalrefs-response-shape.md)
   (the decision), [ADR-1008](ADR-1008-op145-admin-plans-prices-and-grants-red.md)
