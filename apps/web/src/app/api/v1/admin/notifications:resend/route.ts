@@ -48,9 +48,6 @@ const RESEND_RULE: RateLimitRuleRef = { limit: 20, windowSeconds: 3600 };
 /** §19.5's dispatch retention: 180 days. */
 const RETENTION_MS = 180 * 24 * 60 * 60 * 1000;
 
-/** One day in milliseconds. */
-const DAY_MS = 24 * 60 * 60 * 1000;
-
 /** A stored channel the transport can deliver on, or `null`. */
 function outboundChannel(value: unknown): OutboundChannel | null {
   return value === "email" || value === "sms" || value === "whatsapp" ? value : null;
@@ -171,7 +168,7 @@ export const POST = defineAdminMutation({
       deliveredAt: null,
       failedAt: null,
       notificationId: null,
-      expireAt: new Date(now.getTime() + (RETENTION_MS / DAY_MS) * DAY_MS),
+      expireAt: new Date(now.getTime() + RETENTION_MS),
       originalDispatchId: originalId,
     };
     const inserted = await platformRepo(db)
